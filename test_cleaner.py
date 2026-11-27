@@ -1,0 +1,206 @@
+import io
+import json
+import os
+import pwd
+import unicodedata
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import cleaner
+
+
+class CleanerTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.data = self.root / "data"
+        self.data.mkdir()
+
+    def write(self, name, content=b"duplicate"):
+        path = self.data / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def audit(self, *protected):
+        return cleaner.scan([self.data], list(protected))
+
+    def test_read_only_audit_groups_exact_copies_and_flags_old_installers(self):
+        original = self.write("folder/same.txt")
+        copy = self.write("copy.txt")
+        different = self.write("other/same.txt", b"different")
+        old = self.write("old.dmg")
+        past = time.time() - 100 * 86400
+        os.utime(old, (past, past))
+        paths = [original, copy, different, old]
+        before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+        result = self.audit()
+        self.assertEqual(result["duplicates"][0]["paths"], sorted(map(str, [original, copy, old])))
+        self.assertEqual(result["old_installers"][0]["path"], str(old))
+        self.assertEqual(before, [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths])
+
+    def test_symlinks_packages_sync_and_explicit_protection_are_skipped(self):
+        hidden = self.write("OneDrive - Company/private.dmg")
+        protected = self.write("locked/secret.dmg")
+        self.write("Sample.app/Contents/executable")
+        visible = self.write("regular.txt")
+        (self.data / "alias").symlink_to(visible)
+        self.assertEqual(set(self.audit(protected.parent)["files"]), {str(visible)})
+        self.assertTrue(hidden.exists())
+        shared = self.data / "metadata-alias.txt"
+        os.link(visible, shared)
+        self.assertEqual(self.audit(protected.parent)["duplicates"], [])
+
+    def test_metadata_differences_are_kept_out_of_duplicate_groups(self):
+        a = self.write("a.txt")
+        b = self.write("b.txt")
+        subprocess.run(["/usr/bin/xattr", "-w", "com.example.cleaner-test", "unique", str(a)], check=True)
+        self.assertEqual(self.audit()["duplicates"], [])
+        self.assertTrue(b.exists())
+
+    def test_different_acl_is_a_metadata_variant(self):
+        a = self.write("a.txt")
+        self.write("b.txt")
+        username = pwd.getpwuid(os.getuid()).pw_name
+        subprocess.run(["/bin/chmod", "+a", f"{username} allow read", str(a)], check=True)
+        result = self.audit()
+        self.assertEqual(result["duplicates"], [])
+        self.assertEqual(len(result["metadata_variants"]), 1)
+
+    def test_unicode_alias_of_a_protected_folder_stays_protected(self):
+        a = self.write("café/private.txt")
+        alias = a.parent.with_name(unicodedata.normalize("NFD", a.parent.name))
+        self.assertEqual(self.audit(alias)["files"], {})
+        self.assertTrue(a.exists())
+
+    def test_moving_changed_file_or_last_copy_is_refused(self):
+        a = self.write("a.txt")
+        b = self.write("b.txt")
+        audit = self.audit()
+        b.unlink()
+        with self.assertRaisesRegex(ValueError, "副本"):
+            cleaner.check_selection(a, audit, [])
+        a.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "變更"):
+            cleaner.check_selection(a, audit, [])
+
+    def test_directory_alias_is_not_a_second_copy(self):
+        a = self.write("Only.txt")
+        alias = self.data.with_name("DATA")
+        if not alias.exists():
+            self.skipTest("本機測試卷區分大小寫")
+        result = cleaner.scan([self.data, alias])
+        self.assertEqual(result["files_scanned"], 1)
+        self.assertEqual(result["duplicates"], [])
+        self.assertEqual(a.read_bytes(), b"duplicate")
+
+    def test_same_report_blocks_the_last_candidate_copy(self):
+        a = self.write("a.zip")
+        b = self.write("b.zip")
+        report = self.audit()
+        self.assertEqual(cleaner.check_selection(a, report, [], True), b)
+        a.unlink()
+        with self.assertRaisesRegex(ValueError, "副本"):
+            cleaner.check_selection(b, report, [], True)
+
+    def test_cli_rejects_replacement_after_preview_even_in_candidate_mode(self):
+        a = self.write("a.zip")
+        report = self.root / "report.json"
+        report.write_text(json.dumps(self.audit()))
+        a.write_bytes(b"replacement")
+        result = subprocess.run([
+            sys.executable, str(Path(cleaner.__file__)), "trash",
+            str(a), "--report", str(report), "--candidate"
+        ], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("檔案已變更", result.stderr)
+        self.assertEqual(a.read_bytes(), b"replacement")
+
+    def test_app_exclusions_and_extra_candidate_keep_existing_guards(self):
+        safe = self.write("test-results/run.log", b"rebuildable")
+        protected_folder = self.data / "credentials"
+        self.write("credentials/session.zip", b"private")
+        audit = cleaner.scan([self.data], exclude=lambda path: path == protected_folder)
+        self.assertEqual(set(audit["files"]), {str(safe)})
+        with self.assertRaises(ValueError):
+            cleaner.check_selection(safe, audit, [], True)
+        self.assertIsNone(cleaner.check_selection(safe, audit, [], True, additional_candidates={str(safe)}))
+        safe.write_bytes(b"new output")
+        with self.assertRaisesRegex(ValueError, "檔案已變更"):
+            cleaner.check_selection(safe, audit, [], True, additional_candidates={str(safe)})
+
+    def test_moving_a_hard_link_is_refused(self):
+        a = self.write("a.txt")
+        os.link(a, self.data / "b.txt")
+        with self.assertRaisesRegex(ValueError, "硬連結"):
+            cleaner.check_selection(a, self.audit(), [])
+
+    def test_confirmation_requires_exact_input_from_a_terminal(self):
+        class TerminalInput(io.StringIO):
+            def isatty(self):
+                return True
+
+        a = self.write("a.txt")
+        with patch("sys.stderr", io.StringIO()):
+            for stream, accepted in (
+                (io.StringIO("TRASH\n"), False),
+                (TerminalInput("no\n"), False),
+                (TerminalInput("TRASH\n"), True),
+            ):
+                with self.subTest(accepted=accepted, stream=type(stream).__name__):
+                    with patch("sys.stdin", stream):
+                        self.assertEqual(cleaner.confirm_move(a, 9, "test reason"), accepted)
+        self.assertTrue(a.exists())
+
+    def test_restore_moves_contents_and_refuses_to_overwrite(self):
+        trash = self.root / "trash"
+        trash.mkdir()
+        trashed = trash / "myfile.txt"
+        trashed.write_bytes(b"saved data")
+        target = self.write("myfile.txt", b"new file")
+        receipt = {"original": str(target), "trash": str(trashed),
+                   "identity": cleaner.identity(trashed.stat())}
+        with self.assertRaises(FileExistsError):
+            cleaner.restore(receipt, trash)
+        self.assertEqual(target.read_bytes(), b"new file")
+        self.assertEqual(trashed.read_bytes(), b"saved data")
+        target.unlink()
+        cleaner.restore(receipt, trash)
+        self.assertEqual(target.read_bytes(), b"saved data")
+        self.assertFalse(trashed.exists())
+
+    def test_restore_rejects_symlinked_trash_directory(self):
+        trash = self.root / "trash"
+        trash.symlink_to(self.data, target_is_directory=True)
+        src = self.write("myfile.txt")
+        target = self.data / "destination.txt"
+        receipt = {"original": str(target), "trash": str(trash / src.name),
+                   "identity": cleaner.identity(src.stat())}
+        with self.assertRaises(ValueError):
+            cleaner.restore(receipt, trash)
+        self.assertTrue(src.exists())
+        self.assertFalse(target.exists())
+
+    def test_cli_report_covers_multiple_roots_and_exports_json(self):
+        self.write("one.txt")
+        second_root = self.root / "second"
+        second_root.mkdir()
+        (second_root / "two.txt").write_bytes(b"duplicate")
+        output = subprocess.check_output([
+            sys.executable, str(Path(cleaner.__file__)), "scan",
+            str(self.data), str(second_root), "--format", "json"
+        ])
+        result = json.loads(output)
+        self.assertEqual(result["files_scanned"], 2)
+        self.assertEqual(result["duplicate_logical_bytes"], 9)
+        self.assertEqual(len(result["duplicates"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
