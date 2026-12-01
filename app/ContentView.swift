@@ -608,6 +608,8 @@ struct ContentView: View {
 @MainActor
 private final class ContentModel: ObservableObject {
     private let engine: EngineClient
+    private var historyStore = HistoryStore(directory: URL.applicationSupportDirectory
+        .appendingPathComponent("MacFileCleaner", isDirectory: true))
     @Published var roots: [String]
     @Published var selection = AuditSelection()
     @Published var snapshot: Data?
@@ -726,12 +728,12 @@ private final class ContentModel: ObservableObject {
                     guard let receipt = result.receipt else { return nil }
                     return TrashRecord(receipt: receipt, movedAt: now)
                 }
+                if successes.count != newRecords.count {
+                    note = "有項目缺少還原紀錄，請在 Finder 的垃圾桶中確認。"
+                }
                 if !newRecords.isEmpty {
                     history.insert(contentsOf: newRecords, at: 0)
                     saveHistory()
-                }
-                if successes.count != newRecords.count {
-                    note = "有項目缺少還原紀錄，請在 Finder 的垃圾桶中確認。"
                 }
                 dialog = .results("清理結果", results)
             } catch {
@@ -760,38 +762,17 @@ private final class ContentModel: ObservableObject {
         }
     }
 
-    var historyURL: URL {
-        URL.applicationSupportDirectory
-            .appendingPathComponent("MacFileCleaner", isDirectory: true)
-            .appendingPathComponent("trash-receipts.json")
-    }
-
     func loadHistory() {
-        do {
-            history = try JSONDecoder().decode([TrashRecord].self, from: Data(contentsOf: historyURL))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-        } catch {
-            note = "讀取操作紀錄失敗。請在 Finder 的垃圾桶中確認。"
-        }
-        let existing = Set(history.map(\.receipt))
-        let recovered = Set(engine.backupReceipts()).subtracting(existing)
-        if !recovered.isEmpty {
-            let now = Date()
-            history.insert(contentsOf: recovered.sorted { $0.original < $1.original }
-                .map { TrashRecord(receipt: $0, movedAt: now) }, at: 0)
-            saveHistory()
+        let result = historyStore.load(backupReceipts: engine.backupReceipts())
+        history = result.records
+        if let loadNote = result.note {
+            note = loadNote
         }
     }
 
     func saveHistory() {
-        do {
-            try FileManager.default.createDirectory(at: historyURL.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(history).write(to: historyURL, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: historyURL.path)
-        } catch {
-            note = "操作紀錄無法寫入。這次開啟 App 期間仍可在操作紀錄中還原。"
+        if let failure = historyStore.save(history) {
+            note = note.map { $0 + " " + failure } ?? failure
         }
     }
 
@@ -814,13 +795,6 @@ private final class ContentModel: ObservableObject {
 private struct DuplicateBucket: Identifiable {
     let id: String
     var rows: [AuditRow]
-}
-
-private struct TrashRecord: Codable, Identifiable {
-    var id = UUID()
-    let receipt: Receipt
-    let movedAt: Date
-    var restoredAt: Date?
 }
 
 private enum ReviewDialog: Identifiable {
