@@ -30,6 +30,20 @@ struct LineSample: Equatable, Sendable {
     /// CMPRS column of `top`; nil when it could not be read or parsed (never treated as 0).
     var compressedBytes: Int64?
     var bundleURL: URL?
+    /// Together with the bundle id this identifies the process; a pid alone can be reused.
+    var launchDate: Date?
+}
+
+/// Who a pid belongs to right now. Compared before every action on a pid.
+struct LineIdentity: Equatable, Sendable {
+    var bundleIdentifier: String?
+    var launchDate: Date?
+}
+
+extension LineSample {
+    var identity: LineIdentity {
+        LineIdentity(bundleIdentifier: LineThresholds.bundleIdentifier, launchDate: launchDate)
+    }
 }
 
 struct MachineSample: Equatable, Sendable {
@@ -164,7 +178,8 @@ enum LineSampler {
             uptime: launch.map { Date().timeIntervalSince($0) } ?? 0,
             footprintBytes: footprint,
             compressedBytes: compressed,
-            bundleURL: bundleURL
+            bundleURL: bundleURL,
+            launchDate: launch
         )
     }
 
@@ -212,9 +227,10 @@ enum LineSampler {
 protocol LineControl: Sendable {
     /// Fresh sample of the LINE that is running now; nil when not running.
     func sample() async -> LineSample?
-    /// Normal quit request (same as ⌘Q). Returns whether the request was delivered.
-    func requestTerminate(pid: Int32) async -> Bool
-    func isTerminated(pid: Int32) async -> Bool
+    /// Identity of the live process with this pid; nil when no such process exists.
+    func identity(pid: Int32) async -> LineIdentity?
+    /// Normal quit request (same as ⌘Q). Must do nothing if the pid no longer has `expected` identity.
+    func requestTerminate(pid: Int32, expected: LineIdentity) async -> Bool
     func openApp(at url: URL) async -> Bool
     func sleep(_ seconds: Double) async
 }
@@ -229,6 +245,14 @@ enum LineRestartResult: Equatable, Sendable {
     case restarted(before: LineSample, after: LineSample)
     /// No new LINE process after the wait (sample failed, or the pid did not change).
     case notReady(before: LineSample)
+
+    /// A later sample of a new process (pid differs from before) completes a `notReady` result.
+    func updated(with sample: LineSample?) -> LineRestartResult {
+        if case .notReady(let before) = self, let sample, sample.pid != before.pid {
+            return .restarted(before: before, after: sample)
+        }
+        return self
+    }
 }
 
 enum LineRestarter {
@@ -236,13 +260,19 @@ enum LineRestarter {
         guard let before = await control.sample() else { return .notRunning }
         guard let bundleURL = before.bundleURL else { return .appNotFound(before: before) }
 
-        _ = await control.requestTerminate(pid: before.pid)
+        // The pid may have been reused by another process: only the sampled identity counts as LINE.
+        let expected = before.identity
+        func stillLine() async -> Bool { await control.identity(pid: before.pid) == expected }
+
+        if await stillLine() {
+            _ = await control.requestTerminate(pid: before.pid, expected: expected)
+        }
         var waited = 0.0
-        var terminated = await control.isTerminated(pid: before.pid)
+        var terminated = !(await stillLine())
         while !terminated && waited < LineThresholds.terminateTimeout {
             await control.sleep(LineThresholds.terminatePollInterval)
             waited += LineThresholds.terminatePollInterval
-            terminated = await control.isTerminated(pid: before.pid)
+            terminated = !(await stillLine())
         }
         guard terminated else { return .notTerminated(before: before) }
 
@@ -258,13 +288,16 @@ enum LineRestarter {
 struct SystemLineControl: LineControl {
     func sample() async -> LineSample? { await LineSampler.sample() }
 
-    func requestTerminate(pid: Int32) async -> Bool {
-        NSRunningApplication(processIdentifier: pid)?.terminate() ?? false
+    func identity(pid: Int32) async -> LineIdentity? {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
+        return LineIdentity(bundleIdentifier: app.bundleIdentifier, launchDate: app.launchDate)
     }
 
-    func isTerminated(pid: Int32) async -> Bool {
-        guard let app = NSRunningApplication(processIdentifier: pid) else { return true }
-        return app.isTerminated
+    func requestTerminate(pid: Int32, expected: LineIdentity) async -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+              LineIdentity(bundleIdentifier: app.bundleIdentifier, launchDate: app.launchDate) == expected
+        else { return false }
+        return app.terminate()
     }
 
     func openApp(at url: URL) async -> Bool {
@@ -322,6 +355,13 @@ struct FolderSizeReport: Equatable, Sendable {
             case .denied: total
             }
         }
+    }
+
+    /// Text for the total row; never shows a number when nothing could be read.
+    func totalText(format: (Int64) -> String) -> String {
+        if isComplete { return format(knownBytes) }
+        if rows.allSatisfy({ $0.status == .denied }) { return "無權限，大小未知（不完整）" }
+        return "至少 \(format(knownBytes))（不完整）"
     }
 
     var isComplete: Bool {
@@ -419,14 +459,15 @@ enum LineFolders {
         return .denied
     }
 
-    static func report(for urls: [URL]) -> FolderSizeReport {
+    /// nil when the calculation was cancelled: a partial sum is never returned.
+    static func report(for urls: [URL]) -> FolderSizeReport? {
         var rows: [FolderSizeRow] = []
         for url in urls {
-            if Task.isCancelled { break }
+            if Task.isCancelled { return nil }
             if let status = measure(url) {
                 rows.append(FolderSizeRow(path: url.path, status: status))
             }
         }
-        return FolderSizeReport(rows: rows)
+        return Task.isCancelled ? nil : FolderSizeReport(rows: rows)
     }
 }

@@ -4,10 +4,11 @@ private let MB: Int64 = 1024 * 1024
 
 private actor FakeLog {
     var terminateCalls: [Int32] = []
+    var terminated = false
     var openCalls: [URL] = []
     var sleeps: [Double] = []
     var sampleCount = 0
-    func terminate(_ pid: Int32) { terminateCalls.append(pid) }
+    func terminate(_ pid: Int32) { terminateCalls.append(pid); terminated = true }
     func open(_ url: URL) { openCalls.append(url) }
     func sleep(_ seconds: Double) { sleeps.append(seconds) }
     func nextSample() -> Int { sampleCount += 1; return sampleCount }
@@ -18,21 +19,30 @@ private struct FakeControl: LineControl {
     var samples: [LineSample?]
     var quitsAfterTerminate: Bool
     var openSucceeds = true
+    /// Another process now owns the sampled pid.
+    var pidReused = false
 
     func sample() async -> LineSample? {
         let index = await log.nextSample() - 1
         return index < samples.count ? samples[index] : nil
     }
-    func requestTerminate(pid: Int32) async -> Bool { await log.terminate(pid); return true }
-    func isTerminated(pid: Int32) async -> Bool {
-        quitsAfterTerminate ? !(await log.terminateCalls.isEmpty) : false
+    func identity(pid: Int32) async -> LineIdentity? {
+        if pidReused { return LineIdentity(bundleIdentifier: "com.example.other", launchDate: Date()) }
+        if quitsAfterTerminate, await log.terminated { return nil }
+        return LineIdentity(bundleIdentifier: LineThresholds.bundleIdentifier, launchDate: launch)
+    }
+    func requestTerminate(pid: Int32, expected: LineIdentity) async -> Bool {
+        await log.terminate(pid)
+        return true
     }
     func openApp(at url: URL) async -> Bool { await log.open(url); return openSucceeds }
     func sleep(_ seconds: Double) async { await log.sleep(seconds) }
 }
 
+private let launch = Date(timeIntervalSince1970: 1_000_000)
+
 private func lineSample(pid: Int32, bundle: URL? = URL(fileURLWithPath: "/Applications/LINE.app")) -> LineSample {
-    LineSample(pid: pid, uptime: 100, footprintBytes: 1000 * MB, compressedBytes: 400 * MB, bundleURL: bundle)
+    LineSample(pid: pid, uptime: 100, footprintBytes: 1000 * MB, compressedBytes: 400 * MB, bundleURL: bundle, launchDate: launch)
 }
 
 @main
@@ -43,6 +53,7 @@ enum LineTests {
         testAdvisor()
         testFolders()
         await testRestart()
+        await testCancellation()
         let elapsed = Date().timeIntervalSince(started)
         precondition(elapsed < 10, "tests took \(elapsed)s")
         print("LineTests OK (\(String(format: "%.2f", elapsed))s)")
@@ -161,11 +172,21 @@ enum LineTests {
         // missing: not listed
         let missing = root.appendingPathComponent("missing")
         precondition(LineFolders.measure(missing) == nil)
-        let report = LineFolders.report(for: [full, partial, denied, missing])
+        let report = LineFolders.report(for: [full, partial, denied, missing])!
         precondition(report.rows.map(\.path) == [full.path, partial.path, denied.path])
         precondition(!report.isComplete && report.hasDenied)
         precondition(report.knownBytes == 1234 + 100)
-        precondition(LineFolders.report(for: [full]).isComplete)
+        precondition(LineFolders.report(for: [full])!.isComplete)
+
+        // total text
+        func fmt(_ n: Int64) -> String { "\(n)B" }
+        let completeRow = FolderSizeRow(path: "a", status: .complete(bytes: 5))
+        let partialRow = FolderSizeRow(path: "b", status: .incomplete(atLeast: 7, unreadable: 1))
+        let deniedRow = FolderSizeRow(path: "c", status: .denied)
+        precondition(FolderSizeReport(rows: [completeRow, completeRow]).totalText(format: fmt) == "10B")
+        precondition(FolderSizeReport(rows: [completeRow, partialRow, deniedRow]).totalText(format: fmt) == "至少 12B（不完整）")
+        let allDenied = FolderSizeReport(rows: [deniedRow, deniedRow]).totalText(format: fmt)
+        precondition(allDenied == "無權限，大小未知（不完整）" && !allDenied.contains("0"), allDenied)
 
         // discovery patterns
         let containers = root.appendingPathComponent("Containers")
@@ -179,8 +200,23 @@ enum LineTests {
         let found = LineFolders.discover(containers: containers, groupContainers: groups).map(\.lastPathComponent)
         precondition(Set(found) == ["jp.naver.line.mac", "jp.naver.line.mac.extra", "LINE.thing", "ABCDE.jp.naver.line.mac"],
                      "found \(found)")
+        precondition(LineFolders.report(for: [full]) != nil)
         precondition(LineFolders.discover(containers: root.appendingPathComponent("nope"), groupContainers: root.appendingPathComponent("nope2")).isEmpty)
         print("folders ok")
+    }
+
+    static func testCancellation() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("line-cancel-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let task = Task.detached { () -> FolderSizeReport? in
+            while !Task.isCancelled { await Task.yield() }
+            return LineFolders.report(for: [dir])
+        }
+        task.cancel()
+        let result = await task.value
+        precondition(result == nil, "cancelled scan returned a report")
+        print("cancel ok")
     }
 
     static func chmodRecursively(_ url: URL) {
@@ -260,6 +296,25 @@ enum LineTests {
             precondition(result == .appNotFound(before: noURL))
             let v8 = await control.log.terminateCalls.isEmpty
             precondition(v8)
+        }
+
+        // pid reused by another process: no terminate sent to it, nothing waited on
+        do {
+            var control = FakeControl(samples: [before, after], quitsAfterTerminate: true)
+            control.pidReused = true
+            _ = await LineRestarter.restart(using: control)
+            let calls = await control.log.terminateCalls
+            precondition(calls.isEmpty, "terminate sent to replacement: \(calls)")
+        }
+
+        // notReady is completed by a later sample of a new process
+        do {
+            let result = LineRestartResult.notReady(before: before)
+            precondition(result.updated(with: after) == .restarted(before: before, after: after))
+            precondition(result.updated(with: before) == result)
+            precondition(result.updated(with: nil) == result)
+            let other = LineRestartResult.notRunning
+            precondition(other.updated(with: after) == other)
         }
 
         // open fails

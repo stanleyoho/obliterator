@@ -25,7 +25,7 @@ final class LineModel: ObservableObject {
     // Increasing request ids: an older request finishing late must not overwrite a newer one.
     private var healthRequest = 0
     private var capacityRequest = 0
-    private var capacityTask: Task<Void, Never>?
+    private var capacityWork: Task<FolderSizeReport?, Never>?
 
     func refresh() {
         healthRequest += 1
@@ -42,19 +42,23 @@ final class LineModel: ObservableObject {
                 advice = LineAdvisor.advice(uptime: line.uptime, footprint: line.footprintBytes,
                                             compressed: line.compressedBytes, pressureLevel: machine.pressureLevel)
             }
+            restartResult = restartResult?.updated(with: line)
             health = Health(line: line, machine: machine, takenAt: Date(), advice: advice)
             isSampling = false
         }
     }
 
     func recalculateCapacity() {
-        capacityTask?.cancel()
+        capacityWork?.cancel()
         capacityRequest += 1
         let request = capacityRequest
         isCalculating = true
-        capacityTask = Task {
-            let report = await Task.detached { LineFolders.report(for: LineFolders.discoverInHome()) }.value
-            guard request == capacityRequest, !Task.isCancelled else { return }
+        // The detached task is the one running the scan, so cancelling it stops the scan itself.
+        let work = Task.detached { LineFolders.report(for: LineFolders.discoverInHome()) }
+        capacityWork = work
+        Task {
+            let report = await work.value
+            guard request == capacityRequest, let report else { return }
             capacity = report
             isCalculating = false
         }
@@ -293,9 +297,7 @@ struct LineView: View {
                     HStack {
                         Text("合計").font(.callout.weight(.semibold))
                         Spacer()
-                        Text(report.isComplete
-                             ? formatBytes(report.knownBytes)
-                             : "至少 \(formatBytes(report.knownBytes))（不完整）")
+                        Text(report.totalText(format: formatBytes))
                             .font(.callout.monospacedDigit().weight(.semibold))
                     }
                 }
