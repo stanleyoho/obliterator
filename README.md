@@ -51,3 +51,19 @@ python3 mac-file-cleaner/ai_audit.py /你的/專案路徑 --format json
 ```
 
 只讀取檔案中繼資料和目錄標記。已知自動化產物目錄會列入盤點，憑證、備份、同步位置、應用程式套件和大多數隱藏資料夾會略過。重複候選依專案、名稱和大小辨識，內容仍需用一般掃描比對。這個指令只提供整理建議。
+
+## LINE 優化
+
+Obliterator 側欄的「App 優化 → LINE」專門處理 LINE for Mac 切換聊天室卡頓。背景與依據見 `docs/research/line-lag.md`。
+
+- **健檢（唯讀）**：顯示 LINE 執行時間、記憶體、壓縮量，以及整機的實體記憶體、swap、記憶體壓力與家目錄磁碟剩餘。壓縮量讀不到時顯示「無法讀取」，不會當成 0。
+- **建議重開**：（執行時間 ≥ 72 小時且壓縮量 ÷ 記憶體 ≥ 0.5）或記憶體壓力為警告以上。這些門檻來自研究報告的待驗證假說，尚未證實重開能改善卡頓。
+- **重新啟動 LINE**：確認後讓 LINE 正常結束（等同 ⌘Q），最多等 20 秒；沒結束就停止，不會強制結束，也不會重開。結束後重新開啟 LINE，並顯示重開前後的記憶體與壓縮量。通話或傳送檔案中請勿使用。
+- **清快取**：只顯示 LINE 內建的操作說明（設定 → 資料 → 快取資料 → 刪除）。Obliterator 不刪除、搬移或修改 LINE 的任何檔案，也不碰聊天記錄。
+- **資料夾容量（唯讀）**：列出 `~/Library/Containers` 與 `~/Library/Group Containers` 內 LINE 的資料夾大小。LINE 的容器受 macOS 保護，沒授權時顯示「無權限，大小未知」。到系統設定「隱私權與安全性 → 完全取用磁碟」允許 Obliterator，授權後要重開 Obliterator；重新打包後可能要重新授權（ad-hoc 簽章，未驗證）。有項目讀不到時，大小會標「不完整」。
+
+測試：
+
+```zsh
+T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/LineOptimizer.swift app/tests/LineTests.swift -o "$T/ob-line-tests" && "$T/ob-line-tests"
+```

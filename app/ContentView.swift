@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var model: ContentModel
+    @StateObject private var line = LineModel()
 
     init(engine: EngineClient = EngineClient(), initialRoots: [String] = [
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").path
@@ -17,6 +18,8 @@ struct ContentView: View {
         } detail: {
             if model.category == .history {
                 historyPane
+            } else if model.category == .line {
+                LineView(model: line)
             } else {
                 scanPane
             }
@@ -75,6 +78,11 @@ struct ContentView: View {
                 Label(FileCategory.history.title, systemImage: FileCategory.history.icon)
                     .tag(FileCategory.history)
                     .accessibilityIdentifier("category-history")
+            }
+            Section("App 優化") {
+                Label(FileCategory.line.title, systemImage: FileCategory.line.icon)
+                    .tag(FileCategory.line)
+                    .accessibilityIdentifier("category-line")
             }
         }
         .listStyle(.sidebar)
@@ -841,9 +849,9 @@ private enum Job {
 }
 
 private enum FileCategory: String, CaseIterable, Identifiable {
-    case all, duplicate, large, installer, archive, ai, protected, history
+    case all, duplicate, large, installer, archive, ai, protected, history, line
     var id: String { rawValue }
-    static let auditCases = allCases.filter { $0 != .history }
+    static let auditCases = allCases.filter { $0 != .history && $0 != .line }
 
     var title: String {
         switch self {
@@ -855,6 +863,7 @@ private enum FileCategory: String, CaseIterable, Identifiable {
         case .ai: "AI 與自動化產物"
         case .protected: "受保護項目"
         case .history: "操作紀錄"
+        case .line: "LINE"
         }
     }
 
@@ -868,6 +877,7 @@ private enum FileCategory: String, CaseIterable, Identifiable {
         case .ai: "wand.and.stars"
         case .protected: "lock.shield"
         case .history: "clock.arrow.circlepath"
+        case .line: "bubble.left.and.bubble.right"
         }
     }
 }
