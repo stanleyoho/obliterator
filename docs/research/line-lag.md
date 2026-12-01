@@ -8,27 +8,27 @@
 
 ## 結論
 
-1. **切換聊天室卡頓最可能不是單純「快取檔案太大」，而是「長時間運行下的高記憶體壓縮／換頁」疊加「加密 SQLite 查詢」與「Qt 6 / QtQuick 元件重建」所致**：
-   - 本機實測顯示，LINE 主程序（`PID 704`）已連續運行 **4 天 13 小時以上**（`04-13:38:09`），佔用 `1422M` 記憶體，但其中 **`1398M`（約 98.3%）已被 macOS 壓縮**（`CMPRS`），實體常駐記憶體僅剩約 `40 MB`（RSS `41104 KB`），累計缺頁中斷超過 **3,902 萬次**（`FAULTS 39022542`、`PAGEINS 409059`）；同時整機 16 GB 記憶體已使用 `15G`、僅餘 `128M` 未使用，壓縮器佔 `5308M`、系統 Swap 高達 `2970730` 次 swapin / `4603476` 次 swapout。
-   - **推論**：在記憶體幾乎全數被壓縮／換頁的狀態下，每次切換聊天室都必須把分散的記憶體頁解壓並讀回，再加上 LINE 採用加密 SQLite（`wxSQLite` / `SQLite3-Encryption`）與 QtQuick/QML 異質訊息元件（含 34.6 MB 的 `libskottie` Lottie 動畫引擎），單靠刪除磁碟上的圖片快取無法根治卡頓。
-2. **LINE 資料與快取同處於受系統保護的沙盒容器內，直接從外部刪檔風險極高**：
-   - LINE 的設定、加密聊天資料庫（`db/<uid>.edb`）與可重建快取（`Cache/`）皆位於 `~/Library/Containers/jp.naver.line.mac/Data/` 下，另有 App Group 容器 `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac/` 供主程式與 `ShareExt.appex` 共用。
-   - 依 Apple 官方規範，macOS 14 Sonoma 起第三方讀取其他 App 的 Data Container 受 TCC（`SystemPolicyAppData`）攔截；macOS 15 Sequoia 起 App Group Containers 更進一步受系統完整性保護（SIP）限制。本機無授權環境下用 `ls`、`du` 讀取兩處皆直接回傳 `Operation not permitted`。
+1. **切換聊天室卡頓的成因尚未完成動態剖析，目前最高可能性的「待驗證假說（推論）」是長時間運行下的高記憶體壓縮／換頁，而非單純磁碟快取太大**：
+   - 本機靜態快照實測顯示，LINE 主程序（`PID 704`）已連續運行 **4 天 13 小時以上**（`04-13:38:09`），佔用 `1422M` 記憶體，其中 **`1398M`（約 98.3%）處於 macOS 壓縮狀態**（`CMPRS`），未壓縮 RSS 僅剩 `41104 KB`（約 40 MB），啟動以來累計 `FAULTS 39022542`、`PAGEINS 409059`；同時整機 16 GiB RAM 已使用 `15G`、僅餘 `128M` 未使用，壓縮器佔 `5308M`。
+   - 因取樣當下 LINE 處於 `sleeping` 且 `FAULTS` / `PAGEINS` / `swapins` 為累計值，**無法直接證明每次切換聊天室必發生 page-in**，故將其列為「待驗證假說（推論）」，其餘如加密 SQLite（`wxSQLite`）查詢延遲、QtWidgets＋QtQuick 混合介面重建與磁碟快取負載亦屬靜態架構佐證之**推論**。
+2. **LINE 資料與快取皆位於受系統保護的沙盒容器內，外部讀取受阻且直接刪檔風險極高**：
+   - 本機 `codesign` 確認 LINE 啟用了 `app-sandbox` 與 App Group `VUTU7AKEUR.jp.naver.line.mac`。macOS 14 Sonoma 起讀取其他 App 的 Data Container 受 TCC（`SystemPolicyAppData`）攔截；macOS 15 Sequoia 起 App Group Containers 受 SIP 保護。本機無授權環境下用 `ls`、`du` 讀取兩者皆回傳 `Operation not permitted`。
+   - **未驗證邊界**：因 TCC 阻擋讀取，本機 LINE 容器內部實際子目錄結構、檔案大小與外部刪檔後果皆為**未驗證**；僅可從 `LINE` 二進位內的 `Data/Cache/` 字串**推論**程式內部有快取子目錄，且由官方說明確認只有「App 內建清除快取」保證不刪文字對話。
 3. **對 Obliterator 的總體建議**：
-   - **不要做「外部刪除或搬移 LINE 容器內快取」**（與運行中資料庫競態、破壞「移到垃圾桶可安全還原」保證、且可能誤傷與 `Cache/` 同根的 `Data/` 狀態）。
-   - **若要對接此需求，只考慮「唯讀 App 容器容量盤點＋引導使用 LINE 內建清理」**，前提是必須先解決 Obliterator 目前使用 ad-hoc 簽章導致 TCC 權限（Full Disk Access / App Data）無法穩定保存的問題，且僅在獲得使用者明確授權後讀取容器大小。
-   - **使用者現在不用寫程式就能做的最高效改善**：先完整結束重啟 LINE 釋放壓縮記憶體、關閉聊天設定中的「顯示建議貼圖」與自動播放媒體、使用 LINE 內建「設定 → 資料 → 快取資料 → 刪除」，並檢視整機 16 GB 記憶體壓力。
+   - **不做「外部刪除或搬移 LINE 容器內快取」**：與運行中資料庫競態、外部刪除後果未驗證、且在 TCC/SIP 邊界下無法保證 Obliterator「移到垃圾桶、可安全還原」的承諾。
+   - **唯讀「App 容器容量盤點＋引導使用 LINE 內建清理」屬有條件的候選項目**：透過 macOS 14+ 執行期 App Data 提示（單次工作階段有效）或 `NSOpenPanel` 由使用者選取即可進行，**不需穩定簽章才能啟動唯讀盤點**；僅在需要跨重建保留 Full Disk Access 權限時才需要穩定簽章。
+   - **使用者現在不用寫程式就能做的事（效果屬推論，待實測驗證）**：嘗試結束重開 LINE 觀察是否改善、在 LINE 設定關閉建議貼圖／自動播放以減少觸發查詢與解碼（推論）、使用 LINE 內建「設定 → 資料 → 快取資料 → 刪除」（官方確認不刪文字對話），並視磁碟剩餘空間（目前本機 Data 卷僅餘 `27Gi`、`94%` 使用率）及整機記憶體佔用釋放系統資源。
 
 ---
 
 ## 卡頓原因
 
-依可能性由高到低排序，以下區分「可驗證事實」與「推論」：
+> 說明：本次研究依規範未對運行中的 `PID 704` 進行動態剖析（`sample` / Instruments），下列排序與因果機制除明確標示之實測數值與官方文件外，均屬**推論**或**待驗證假說**。
 
-### 1. 長時間未重啟導致記憶體幾乎全數被壓縮／換頁（可能性：最高｜可信度：高）
+### 1. 長時間未重啟伴隨高比例記憶體壓縮／系統高 Swap（待驗證假說｜可信度：中，缺切換瞬間動態增量）
 
 - **實測證據**：
-  本機 `sysctl`、`ps`、`top -l 1` 與 `vm_stat` 實測輸出如下：
+  本機 `sysctl`、`ps`、`top -l 1`、`vm_stat` 與 `df -h .` 實測輸出如下：
 
 ```text
 $ sysctl hw.memsize hw.model machdep.cpu.brand_string && sw_vers
@@ -57,108 +57,156 @@ PhysMem: 15G used (3838M wired, 5308M compressor), 128M unused.
 VM: 569T vsize, 57G framework vsize, 2970730(0) swapins, 4603476(0) swapouts.
 PID  COMMAND %CPU TIME     #TH #WQ #PORTS MEM   PURG CMPRS PGRP PPID STATE    BOOSTS    %CPU_ME %CPU_OTHRS UID FAULTS   COW MSGSENT MSGRECV SYSBSD   SYSMACH   CSW      PAGEINS IDLEW
 704  LINE    0.0  02:50:39 31  3   706    1422M 0B   1398M 704  1    sleeping *0[15846] 0.00000 0.00000    501 39022542 847 9449184 2595634 76118151 100158342 39269988 409059  31795
+
+$ df -h .
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk3s5   460Gi   385Gi    27Gi    94%    7.2M  284M    2%   /System/Volumes/Data
 ```
 
-- **推論**：LINE 累計執行超過 4.5 天，整體記憶體達 `1422M` 且 `PURG 0B`（沒有標記為可隨系統壓力丟棄的 purgeable memory），其中 `1398M` 落入壓縮區、真正留在未壓縮實體記憶體的 RSS 僅 `41104 KB`（約 40 MB）。在整機 16 GB RAM 僅剩 `128M` 可用且已有大量 Swap 的情況下，點擊切換不同聊天室需讀取對應的 QML 狀態、訊息資料與圖像緩衝，會立刻觸發大量頁面解壓與 page-in，造成體感明顯停頓。
+- **待驗證假說（推論）**：LINE 已連續運行 4.5 天以上，佔用 `1422M` 記憶體（`PURG 0B`），其中 `1398M` 被壓縮、實體常駐 RSS 僅約 `40 MB`，且整機 16 GiB RAM 僅剩 `128M` 未使用。**注意**：上述 `top -l 1` 取樣時 LINE 狀態為 `sleeping`，且 `FAULTS`（`39022542`）、`PAGEINS`（`409059`）與系統 `swapins`/`swapouts` 均為啟動以來**累計值**，**不能直接證明切換聊天室瞬間必然發生 page-in，亦無法推算單次切換等待秒數**。
+- **驗證方法**：於「閒置不操作時」與「實際點擊切換多個大型聊天室期間」各執行一次 `top -l 2 -pid <pid> -stats pid,mem,cmprs,faults,pageins`（第 1 幀與第 2 幀取差值），比較切換當下的 `FAULTS`、`PAGEINS` 與 `CMPRS` 增量是否顯著跳升。
 
-### 2. 加密 SQLite 資料庫碎片化與 WAL 讀取退化（可能性：高｜可信度：中～高）
+### 2. 加密 SQLite 資料庫查詢、碎片化或 WAL 膨脹（可能性：中｜可信度：低～中，缺本機 DB 實測）
 
 - **實證證據**：
-  - 本機 `/Applications/LINE.app/Contents/PlugIns/sqldrivers/libqsqlite.dylib` 與 `/Applications/LINE.app/Contents/Resources/opensource_notice.txt` 明確揭露 LINE Desktop 使用加密版 SQLite（`SQLite3-Encryption (WXwindows)` / `wxSQLite`）：
+  - 本機 `/Applications/LINE.app/Contents/PlugIns/sqldrivers/libqsqlite.dylib`（`3,322,944` bytes）與 `/Applications/LINE.app/Contents/Resources/opensource_notice.txt` 顯示 LINE 桌面版使用加密版 SQLite（`SQLite3-Encryption (WXwindows)` / `wxSQLite`）。**註**：`opensource_notice.txt` 第 1119 行標註的版本號為 `26.4.1`（`OSSNotice-LINE-Client_line-qt-desktop (Mac)_26.4.1_260820`），而非本機安裝的 `26.6.0`（推論 `26.6.0` 沿用該授權文件）。
 
 ```text
 $ grep -iE 'sqlite|qt-6' /Applications/LINE.app/Contents/Resources/opensource_notice.txt | head -n 10
 SQLite3-Encryption (WXwindows)
 https://github.com/darkman66/SQLite3-Encryption
 https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-core
-...
-SQLite3-Encryption NOTICE
-SQLite
-wxSQLite
-(OSSNotice-LINE-Client_line-qt-desktop (Mac)_26.4.1_260820)
+https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-5-core-compatibility-apis
+https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-gui
+https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-network
+https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-svg
+https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-shader-tools
+https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-qml
+https://doc.qt.io/qt-6/licenses-used-in-qt.html#qt-quick
+
+$ grep -nE 'wxSQLite|SQLite3-Encryption|OSSNotice' /Applications/LINE.app/Contents/Resources/opensource_notice.txt
+10:SQLite3-Encryption (WXwindows)
+11:https://github.com/darkman66/SQLite3-Encryption
+805:SQLite3-Encryption NOTICE
+819:wxSQLite
+1119:(OSSNotice-LINE-Client_line-qt-desktop (Mac)_26.4.1_260820)
+
+$ strings /Applications/LINE.app/Contents/MacOS/LINE | grep -E 'sqlite_crypt|PRAGMA vacuum' | sort -u
+PRAGMA vacuum_db.synchronous=OFF
+SELECT pw=sqlite_crypt(?1,pw), isAdmin FROM "%w".sqlite_user WHERE uname=?2
+sqlite_crypt
 ```
 
-  - 本機二進位 `strings /Applications/LINE.app/Contents/MacOS/LINE` 含有 `SELECT pw=sqlite_crypt(?1,pw)...`、`PRAGMA vacuum_db.synchronous=OFF`、`[DB] fail in sqlite_open` 等字樣。
-  - 外部開發者實測紀錄（[GitHub issue #39](https://github.com/che-telegram-mcp/plugin-upgrade/issues/39)）指出 macOS LINE 主資料庫為加密的 `<uid>.edb`，並搭配 `-wal` 與 `-shm` 檔運作（範例大小約 452 MB）：
-    > 「LINE 本機資料庫：加密，無法直接讀. 位置： `~/Library/Containers/jp.naver.line.mac/Data/Library/Containers/jp.naver.line/Data/db/` （帳號hash 以 `<uid>` 表示）. ... `<uid>.edb` （主資料庫，另有 `-wal` 、 `-shm` ）, 452,182,016...」
-  - SQLite 官方文件說明長期增刪與未即時合併之 WAL 對讀取效能的影響：
+  - SQLite 官方文件指出長期寫入碎片化與未合併之 WAL 對查詢的影響：
     - [SQLite VACUUM 官方文件](https://www.sqlite.org/lang_vacuum.html)：`"Frequent inserts, updates, and deletes can cause the database file to become fragmented — where data for a single table or index is scattered around the database file. Running VACUUM ensures that each table and index is largely stored contiguously within the database file."`
     - [SQLite WAL 官方文件](https://www.sqlite.org/wal.html)：`"On the other hand, read performance deteriorates as the WAL file grows in size since each reader must check the WAL file for the content and the time needed to check the WAL file is proportional to the size of the WAL file."`
-- **推論**：切換聊天室時必須查詢該聊天室近期訊息、成員資訊、已讀與相簿索引；當加密 `.edb` 長期累積造成頁面碎片化或 `-wal` 累積未 checkpoint，疊加逐頁加解密開銷，會直接拉長查詢延遲。（*註：本機 `.edb` 與 `-wal` 實際體積因 TCC 權限阻擋而標記「未驗證」。*）
+- **推論**：切換聊天室須查詢近期訊息、未讀計數與聯絡人／群組資料；若本機加密 SQLite 檔案經長期使用產生碎片化或 WAL 累積，加上逐頁加解密負擔，可能增加查詢延遲。**未驗證部分**：因 TCC 阻擋存取容器，本機資料庫實際檔案數量、檔案大小與是否開啟 WAL 皆「未驗證」，亦無動態 SQLite 查詢耗時 profiling。
 
-### 3. Qt 6 / QtQuick QML 異質訊息 Delegate 重建與動畫／圖形負載（可能性：高｜可信度：中～高）
+### 3. Qt 6.6.3 混合架構（QtWidgets 聊天列表＋QML 視窗／元件與動畫函式庫）介面重建（可能性：中｜可信度：低～中，推論）
 
 - **實證證據**：
-  - 本機 `/Applications/LINE.app/Contents/Frameworks/` 包含完整 Qt 6 Quick／QML／Shader／Multimedia 框架，以及 `34,666,416` bytes（約 33 MiB）的 `libskottie.1.dylib`（Skia Lottie 動畫渲染器）。
-  - 本機 `LINE` 二進位字串顯示聊天視圖 `ChatMessageView`（`ChatMessageView.cpp`）內掛載 30 種以上專屬訊息 Delegate 元件（如 `ChatRecvStickerDelegateWidget`、`ChatRecvMultipleImageDelegateWidget`、`ChatRecvFlexCarouselDelegateWidget`、`ChatRecvVideoDelegateWidget`、`ChatRecvHugeUrlPreviewDelegateWidget` 等）以及 `data://lottie/...` 動畫資源：
+  - 本機 `otool -L` 與 `ls` 顯示 `LINE`（`6.6.3`）同時動態連結 **QtWidgets**（`QtWidgets.framework`、`QtQuickWidgets.framework`、`QtMultimediaWidgets.framework`）與 **QtQuick / QtQml**（`QtQuick.framework`、`QtQml.framework`、`QtQuickControls2.framework`）及 `libskottie.1.dylib`（約 `33 MiB`）：
 
 ```text
-$ ls -lh /Applications/LINE.app/Contents/Frameworks/libskottie.1.dylib
--rwxr-xr-x  1 root  wheel    33M 11月  3 11:35 /Applications/LINE.app/Contents/Frameworks/libskottie.1.dylib
+$ ls /Applications/LINE.app/Contents/Frameworks | grep -E 'QtQuick|QtQml|QtWidgets|skottie'
+libskottie.1.dylib
+QtQml.framework
+QtQmlModels.framework
+QtQmlWorkerScript.framework
+QtQuick.framework
+QtQuickControls2.framework
+...
+QtQuickWidgets.framework
+QtWidgets.framework
+
+$ otool -L /Applications/LINE.app/Contents/MacOS/LINE | grep -iE 'Qt|skottie' | head -n 20
+	@rpath/libskottie.1.dylib (compatibility version 1.0.0, current version 1.0.0)
+	@rpath/QtCore5Compat.framework/Versions/A/QtCore5Compat (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtLabsQmlModels.framework/Versions/A/QtLabsQmlModels (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtMultimediaQuick.framework/Versions/A/QtMultimediaQuick (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtMultimediaWidgets.framework/Versions/A/QtMultimediaWidgets (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtQuickControls2.framework/Versions/A/QtQuickControls2 (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtQuickWidgets.framework/Versions/A/QtQuickWidgets (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtQuick.framework/Versions/A/QtQuick (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtQmlModels.framework/Versions/A/QtQmlModels (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtQml.framework/Versions/A/QtQml (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtOpenGL.framework/Versions/A/QtOpenGL (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtSvg.framework/Versions/A/QtSvg (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtTextToSpeech.framework/Versions/A/QtTextToSpeech (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtMultimedia.framework/Versions/A/QtMultimedia (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtNetwork.framework/Versions/A/QtNetwork (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtWidgets.framework/Versions/A/QtWidgets (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtGui.framework/Versions/A/QtGui (compatibility version 6.0.0, current version 6.6.3)
+	@rpath/QtCore.framework/Versions/A/QtCore (compatibility version 6.0.0, current version 6.6.3)
+
+$ strings /Applications/LINE.app/Contents/MacOS/LINE | grep -oE 'Chat(Recv|Send)[A-Za-z]*DelegateWidget' | sort -u | wc -l
+      56
+
+$ strings /Applications/LINE.app/Contents/MacOS/LINE | grep -c QAbstractItemView
+10
 ```
 
-  - Qt 6 官方文件對 `ListView` 效能的說明（[Qt 6 ListView](https://doc.qt.io/qt-6/qml-qtquick-listview.html)）：
-    > `"If you wish to create delegates outside of the view geometry for performance reasons, you probably want to use the cacheBuffer property instead."`
-- **推論**：在含有大量貼圖、多圖、Flex 卡片或連結預覽的聊天室之間切換時，QtQuick 必須快速銷毀／回收或重新實例化大量異質 QML Delegate 與圖片紋理，若正好遇上記憶體解壓縮，會放大主執行緒卡頓感。
+  - 二進位字串另顯示 `QAbstractItemView::ScrollHint`（`onChatScrollTo( QString, QAbstractItemView::ScrollHint )`）、`QQuickWidget::Status` 與 56 種 `Chat(Recv|Send)...DelegateWidget`（如 `ChatRecvStickerDelegateWidget`、`ChatRecvFlexCarouselDelegateWidget`、`ChatRecvMultipleImageDelegateWidget` 等）。
+- **推論**：LINE 的聊天訊息列表底層是 **QtWidgets item view（`QAbstractItemView` + 56 種 `DelegateWidget`）與 `QQuickWidget`／QtQuick 視窗並存的 Qt 混合架構**，並非純 QML `ListView`。切換聊天室時，`ChatMessageView` 須重建或重繪多種類型的 `DelegateWidget`、載入圖片與動畫元件（如 `libskottie` Lottie 動畫）並更新視圖捲動位置，在含大量多媒體或 Flex 卡片的聊天室可能對 UI 主執行緒造成短時尖峰；此推測尚缺切換當下 CPU profile 實證，可信度為「低～中」。
 
-### 4. 磁碟快取累積與背景貼圖聯想／媒體預覽負載（可能性：中｜可信度：中）
+### 4. 磁碟快取累積與背景貼圖聯想／媒體預覽負載（可能性：中｜可信度：中，推論）
 
 - **實證證據**：
   - LINE 官方支援中心（[help.line.me](https://help.line.me/line/?contentId=20005079)）明載：
     > `"When you use LINE regularly, cached data and chat history data start to build up, which can cause the app to run slowly."`
-  - 本機 `LINE` 二進位字串顯示具有獨立的自動建議貼圖資料庫與功能開關（`[DB] auto-suggest path, %s`、`desktop.settingchats.desc.autosuggeststickers`）、GIF 自動播放（`desktop.settingchats.desc.autoplaygifs`），且 `LINE.SeekPreviewService.xpc`（PID `56228`）與 `LINE.MediaService.xpc`（PID `56229`）在背景常駐超過 20 小時。
-- **推論**：當聊天室切換伴隨大量舊縮圖讀取、GIF／影片自動預覽或輸入框初始化載入建議貼圖資料庫時，可能造成短暫 I/O 與計算排隊。（*註：本機快取檔案數量與實際大小因 TCC 阻擋標記「未驗證」。*）
+  - 本機 `LINE` 二進位字串顯示具有獨立的自動建議貼圖資料庫與設定鍵（`[DB] auto-suggest path, %s`、`desktop.settingchats.desc.autosuggeststickers`）、GIF 自動播放（`desktop.settingchats.desc.autoplaygifs`）及快取遷移／路徑字串 `Data/Cache/`；且 `LINE.SeekPreviewService.xpc`（PID `56228`）與 `LINE.MediaService.xpc`（PID `56229`）持續於背景運行超過 20 小時。
+- **推論**：切換聊天室若觸發大量縮圖／媒體快取讀取、預覽服務喚醒或初始化建議貼圖本地查詢，可能加劇短暫卡頓。（*因 TCC 阻擋，本機快取目錄實際檔案數與容量皆為「未驗證」。*）
 
-### 5. 已排除之低可能性原因：Rosetta 2 架構轉譯（可信度：高）
+### 5. Rosetta 2 架構轉譯疑慮（狀態：未驗證，推論可能性低）
 
-- **實證證據**：`uname -m` 回傳 `arm64`，而 `file /Applications/LINE.app/Contents/MacOS/LINE` 確認為包含 `arm64` 的 Universal binary：
+- **實證證據**：`uname -m` 回傳 `arm64`，`file /Applications/LINE.app/Contents/MacOS/LINE` 確認為含 `x86_64` 與 `arm64` 的 Universal binary：
 
 ```text
 $ file /Applications/LINE.app/Contents/MacOS/LINE
 /Applications/LINE.app/Contents/MacOS/LINE: Mach-O universal binary with 2 architectures: [x86_64:Mach-O 64-bit executable x86_64] [arm64]
 ```
 
-- 在 Apple M2 Pro 上預設以原生 `arm64` 執行，並非透過 Rosetta 2 轉譯造成卡頓。
+- **推論與未驗證**：macOS 在 Apple Silicon 上對 Universal binary 預設以原生 `arm64` 執行，但因本次未檢查系統「活動監視器」的「種類（Kind）」欄或 `sysctl.proc_translated` 以實證 `PID 704` 當下確實以 `Apple`（而非強制開啟 Rosetta 的 `Intel`）運行，故標為**未驗證**（見 `## 未驗證清單`）。
 
 ---
 
 ## 資料夾表
 
-> **重要限制說明**：本機實測讀取 `~/Library/Containers/jp.naver.line.mac/Data` 與 `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac` 皆遭系統 TCC 拒絕（`Operation not permitted`）。下表路徑與結構係綜合本機 `LINE.app` 二進位字串、Entitlements 及外部技術紀錄整理；**本機實機各子目錄存在與否與實際容量皆屬「未驗證」**。
+> **重要限制說明**：本機實測讀取 `~/Library/Containers/jp.naver.line.mac/Data` 與 `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac` 皆遭系統 TCC 拒絕（`Operation not permitted`），且本機 `LINE` 二進位字串搜尋 `jp.naver.line/Data` 出現次數為 `0`（`strings /Applications/LINE.app/Contents/MacOS/LINE | grep -c 'jp\.naver\.line/Data'` → `0`）。因此**本機容器內部各子資料夾的實際路徑名稱、檔案清單與容量皆屬「未驗證」**，下表僅依據沙盒與 Entitlements 實測、二進位關鍵字串及 LINE 官方說明保守區分。
 
-| 路徑／項目 | 性質與推測內容 | 可否安全重建 | 刪除後果（對話遺失／需重登） | 來源依據 |
-| --- | --- | --- | --- | --- |
-| `~/Library/Containers/jp.naver.line.mac/Data/` | LINE 沙盒容器根目錄，同時包含資料庫、設定與快取 | **不可整包刪除** | 會同時清掉本機資料庫與登入工作階段；依 [LINE Help](https://help.line.me/line/ios/categoryId/20000138/pc?lang=en) `"Deleted chat histories cannot be restored."` | 本機 `codesign`（`app-sandbox = true`）、[GitHub #39](https://github.com/che-telegram-mcp/plugin-upgrade/issues/39) |
-| `.../Data/Library/Containers/jp.naver.line/Data/db/` | 加密本機資料庫 `<uid>.edb`（含 `-wal`、`-shm`）、`album_<uid>.edb`、`chatStats_<uid>.edb` | **不可重建**（伺服器僅保留有限期間同步） | **會遺失未同步或純本機的聊天紀錄**，並可能破壞帳號完整性檢查（二進位字串 `[AUTH] validate storage integrity!`）導致須重新登入 | [GitHub #39](https://github.com/che-telegram-mcp/plugin-upgrade/issues/39)、本機 `LINE` 二進位字串 |
-| `.../Data/Library/Containers/jp.naver.line/Data/Cache/`（對應二進位 `Data/Cache/`） | 圖片縮圖、預覽圖、暫存檔與部分相簿／聊天快取 | **可重建快取**（建議由 LINE 內建清除觸發） | 文字對話不會遺失；但若圖片／檔案已過 LINE 伺服器保存期限，清除後無法再載入 | [Qiita 紀錄](https://qiita.com/shge/items/d73db7d55c7075c7426a)、本機二進位 `Data/Cache/` 與 `[CacheMigrationManager]`、[LINE Help](https://help.line.me/line/?contentId=20005079) |
-| `.../Data/Library/Containers/jp.naver.line/Data/Sticker/`（未實機確認） | 已下載的貼圖原始圖檔／動畫檔 | **可從伺服器重新下載** | 對話與購買紀錄不遺失，但使用貼圖時需重新下載（外部來源未詳載最新 26.6.0 是否全存於此，標「未驗證」） | 外部社群紀錄、`LINE` 二進位 `/Sticker` 字串 |
-| `~/Library/Containers/jp.naver.line.mac/Data/Library/Preferences/` 等設定與認證資料 | 偏好設定、登入工作階段資料、建議貼圖索引（`auto-suggest`） | **部分可重建，認證資料不可隨意刪除** | 刪除偏好或認證狀態可能造成**需要重新登入**（或重置設定），實機檔案清單「未驗證」 | 本機 `LINE` 二進位 `[AUTH]` 與 `[AutoSuggest]` 字串 |
-| `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac/` + Keychain Access Group | 由 `LINE.app` 與 `ShareExt.appex` 共享之 App Group 容器；Entitlements 亦宣告同名的 `keychain-access-groups` | **不可隨意外部刪除** | 可能影響分享擴充套件、共享快取或與認證相關之資料（實際內部檔案因 TCC/SIP 阻擋「未驗證」） | 本機 `codesign -d --entitlements - /Applications/LINE.app`、[Apple App Group 文件](https://developer.apple.com/documentation/security/accessing_app_group_containers_in_your_existing_macos_app) |
-| `/Applications/LINE.app` | 應用程式本體（Qt 6、`libskottie`、`LineCall.app`、XPCServices） | 重新安裝即可重建 | 只讀執行碼，不含使用者聊天資料 | 本機 `ls -la /Applications/LINE.app/Contents` |
+| 路徑／項目 | 性質與來源依據 | 可否安全重建 | 刪除後果（對話遺失／需重登） |
+| --- | --- | --- | --- |
+| `~/Library/Containers/jp.naver.line.mac/Data/` | LINE 沙盒容器根目錄（本機 `codesign` 確認 `app-sandbox = true`；實際內部目錄結構**未驗證**） | **不可整包刪除** | **推論／未驗證**：容器內同時存放本機資料與設定；依 [LINE Help](https://help.line.me/line/ios/categoryId/20000138/pc?lang=en) 清除電腦端聊天紀錄不可復原（`"Deleted chat histories cannot be restored."`）。至於是否一定導致重登，因 `codesign` 亦顯示 LINE 宣告了 `keychain-access-groups: ["VUTU7AKEUR.jp.naver.line.mac"]`，部分憑證可能存於 Keychain，故單刪容器對登入工作階段的確切影響標為**推論／未驗證** |
+| 容器內加密資料庫（推測路徑與檔案名如 `.edb` / `-wal` / `-shm` 屬**未驗證**） | 本機確認 `libqsqlite.dylib` 與 `opensource_notice.txt`（`SQLite3-Encryption` / `wxSQLite`）及二進位字串 `sqlite_crypt`、`[AUTH] validate storage integrity!`，**推論**本機聊天資料存於加密 SQLite 檔 | **不可重建**（伺服器不保證永久保留全部歷史） | **推論**：刪除將遺失未同步或僅存本機的對話紀錄，且可能觸發 `[AUTH] storage integrity error occurs` 導致帳號狀態異常或需重登 |
+| 容器內快取目錄（本機 `LINE` 二進位出現 `Data/Cache/` 與 `[CacheMigrationManager]`；實機確切完整路徑**未驗證**） | 暫存圖片、縮圖、媒體或相簿快取（二進位字串 `Data/Cache/`、`[ImageCacheStorage]`、`[VideoCacheManager]`、`[CacheMigrationManager] resetAlbumCache`） | **由 LINE 內建清理可重建**；外部直接刪除之安全性**未驗證** | **官方明確聲明僅限 LINE App 內建清除**：「文字對話不會遺失」，但已過伺服器保存期限之圖片／影片／檔案將無法再檢視（[help.line.me](https://help.line.me/line/?contentId=20005079)）。**從外部手動刪除 `Cache` 目錄的後果（是否與運行中 LINE 發生競爭或破壞內部快取索引）標為「未驗證」** |
+| 容器內設定、自動建議資料庫與貼圖資產（二進位字串 `/Sticker`、`[DB] auto-suggest path`；實機路徑**未驗證**） | 偏好設定、建議貼圖索引與貼圖快取 | 貼圖資產原則上可重下（**推論**）；設定／認證資料不可隨意刪除 | 實際子目錄與刪除後影響皆屬**未驗證** |
+| `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac/` + Keychain Access Group | 本機 `codesign -d --entitlements - /Applications/LINE.app` 與 `ShareExt.appex` 確認共用 `VUTU7AKEUR.jp.naver.line.mac` 群組與同名 Keychain group；內部檔案**未驗證** | **不可外部刪除** | 實際內容與刪除影響皆屬**未驗證**（因 macOS 15+ SIP 與 TCC 阻擋讀取） |
+| `/Applications/LINE.app` | 應用程式本體（Qt 6.6.3、`libskottie`、`LineCall.app`、6 個 `XPCServices`） | 重新安裝即可重建 | 只讀程式檔，不含使用者聊天紀錄（本機 `ls -la /Applications/LINE.app/Contents` 確認） |
 
 ---
 
 ## LINE 內建清理
 
-結合 LINE 官方支援中心說明與本機 `LINE` 26.6.0 二進位反查（`tab_data` 介面元件字串），LINE 電腦版「設定 → 資料」頁面實際包含 **三個** 清除相關按鈕：
+結合 LINE 官方支援中心說明與本機 `LINE` 26.6.0 二進位 `tab_data` 字串反查，需要注意兩點：
+- **官方文件兩種路徑寫法**：LINE Help 網頁中對手機版（iOS/Android）記載為 **Settings → Chats → Delete data → Cache → Clear**，而對桌面版（PC/Mac）則記載為 **Settings → Data → Cached data → Delete**（見下方引文）；本機 26.6.0 實際繁體中文介面按鈕文字因未操作 App 實機介面而列於 `## 未驗證清單`，以實機畫面為準。
+- **本機二進位 `tab_data` 顯示三個清理動作鍵**：`btClearCachedData`、`btClearAlbumCachedData`、`btClearLocalChatHistory`。
 
 1. **快取資料（`btClearCachedData`）— 安全、推薦**
-   - **路徑**：LINE 主選單左下角齒輪（設定）→ **設定（Settings）** → **資料（Data）** → **快取資料（Cached data）** → **刪除（Delete）**。
-   - **依據**：[help.line.me/line/?contentId=20005079](https://help.line.me/line/?contentId=20005079) 與 [categoryId/20000139/pc?lang=en](https://help.line.me/line/ios/categoryId/20000139/pc?lang=en)：
+   - **官方步驟（PC/Mac）**：[help.line.me/line/?contentId=20005079](https://help.line.me/line/?contentId=20005079) 與 [categoryId/20000139/pc?lang=en](https://help.line.me/line/ios/categoryId/20000139/pc?lang=en)：
      > `"- Deleting your cached data will not delete other data, such as your chat history."`
      > `"1. Click Settings icon at the bottom of the main menu > Settings. 2. Click Data. 3. Under \"Cached data\", tap Delete."`
-   - **清除內容**：暫存圖片、暫存檔案、縮圖等（對應二進位內 `[ImageCacheStorage] Clear Cache All` 等呼叫）。
-   - **注意事項**：不刪文字對話、不需重登；但**已過 LINE 伺服器保存期限的照片、影片或檔案**，清除本機快取後將無法重新下載檢視。
+   - **會刪什麼**：暫存圖片、檔案與快取片段；**不會刪除文字聊天記錄**。
+   - **注意事項**：官方亦提醒 `"You will not be able to view data such as photos or videos after their storage period has passed."`（超過伺服器保存期限的照片／影片清除快取後即無法再開啟）。
 
-2. **相簿快取（`btClearAlbumCachedData`）— 獨立選項（26.6.0 介面實測細節標「未驗證」）**
-   - **依據**：本機 `LINE` 26.6.0 二進位在 `tab_data` 下明確列有 `btClearAlbumCachedData` 以及 `settings.deletedata.menu.albumcache`、`settings.deletedata.desc.clearalbumcache`、`settings.data.desc.clearallalbumcache` 等字串，顯示相簿快取與一般聊天快取在程式內部有各自對應的清除函式（亦可見 `[CacheMigrationManager] resetAlbumCache`）。
-   - **影響推論**：清除相簿在本機的暫存快取（相簿本身仍存放於 LINE 伺服器，重新開啟相簿時會再載入；實際 UI 文案待實機點選核對）。
+2. **相簿快取（`btClearAlbumCachedData`）— 獨立按鈕（26.6.0 實機表現未驗證）**
+   - **依據**：本機 `LINE` 二進位在 `tab_data` 並列有 `btClearAlbumCachedData` 與 `settings.deletedata.menu.albumcache`、`settings.deletedata.desc.clearalbumcache`、`settings.data.desc.clearallalbumcache`。
+   - **推論與未驗證**：程式內部將相簿快取獨立於一般聊天快取處理，推論清除後僅移除本機相簿預覽快取；實際 UI 文案與可釋放容量標「未驗證」。
 
-3. **聊天記錄（`btClearLocalChatHistory`）— 危險、不要誤按**
-   - **路徑**：設定 → 資料 → 聊天記錄（Chat history）→ 刪除（Delete）。
-   - **依據**：[help.line.me/line/ios/categoryId/20000138/pc?lang=en](https://help.line.me/line/ios/categoryId/20000138/pc?lang=en)：
+3. **聊天記錄（`btClearLocalChatHistory`）— 危險、切勿誤按**
+   - **官方步驟與警告**：[help.line.me/line/ios/categoryId/20000138/pc?lang=en](https://help.line.me/line/ios/categoryId/20000138/pc?lang=en)：
+     > `"1. Click Settings icon at the bottom of the main menu > Settings. 2. Click Data. 3. Under \"Chat history\", click Delete."`
      > `"Deleted chat histories cannot be restored."`
-   - **影響**：永久刪除電腦端已儲存的聊天記錄（對應二進位 `[ChatService] clear chat history`），無法復原。
+   - **會刪什麼**：不可逆地刪除本機聊天記錄。
 
 ---
 
@@ -166,18 +214,18 @@ $ file /Applications/LINE.app/Contents/MacOS/LINE
 
 ### 1. macOS TCC 保護其他 App 的 Data Container（macOS 14 Sonoma 起）
 
-- 自 macOS Sonoma（14）起，系統透過 TCC（`kTCCServiceSystemPolicyAppData` / MDM 服務鍵 `SystemPolicyAppData`）保護沙盒 App 的 Data Container，未獲授權的第三方程序嘗試讀取 `~/Library/Containers/<bundle-id>/Data` 時會遭到阻擋或觸發系統同意提示。
-- 相關官方來源：
+- 自 macOS Sonoma（14）起，系統透過 TCC（`kTCCServiceSystemPolicyAppData` / MDM 服務鍵 `SystemPolicyAppData`）保護其他 App 的沙盒 Data Container：
   - [Apple Developer: PrivacyPreferencesPolicyControl.Services](https://developer.apple.com/documentation/devicemanagement/privacypreferencespolicycontrol/services)：`"Specifies the policies for the app to access the data of other apps."`
   - [Apple Developer: NSAppDataUsageDescription](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappdatausagedescription)：`"A message that tells people why the app needs to access files in other apps' sandbox containers."`
-  - [WWDC23 Session 10053 — What's new in privacy](https://developer.apple.com/videos/play/wwdc2023/10053/)：`"For backup utilities or disk-management tools that have already been granted Full Disk Access, no additional prompt will be shown at time of access, since people have already chosen to allow these apps access to all files."`
-  - [The Eclectic Light Company (Howard Oakley)](https://eclecticlight.co/2025/03/12/why-all-this-privacy-protection-an-overview/) 亦整理了為何 POSIX 權限／ACL 不足以隔離同使用者權限下的不同 App 資料，必須由 TCC 介入控管。
+  - [WWDC23 Session 10053 — What's new in privacy](https://developer.apple.com/videos/play/wwdc2023/10053/)：未獲權限的第三方程序存取其他 App 資料容器時會於存取當下請求使用者同意；而已有完全取用磁碟權限的工具不會再逐次彈窗：
+    > `"For backup utilities or disk-management tools that have already been granted Full Disk Access, no additional prompt will be shown at time of access, since people have already chosen to allow these apps access to all files."`
+  - [The Eclectic Light Company (Howard Oakley)](https://eclecticlight.co/2025/03/12/why-all-this-privacy-protection-an-overview/) 亦說明了傳統 POSIX 權限／ACL 無法區隔同一使用者下不同 App 的私密資料。
 
 ### 2. macOS 15 Sequoia 起 Group Containers 受 SIP 保護
 
 - 依 [Apple Developer: Accessing app group containers in your existing macOS app](https://developer.apple.com/documentation/security/accessing_app_group_containers_in_your_existing_macos_app)：
   > `"In macOS 15 and later, app group containers offer System Integrity Protection for your app's local files even if the app doesn't have the App Sandbox capability. These app group containers limit access by apps that aren't in the app group."`
-- 相關背景可參閱 [Protecting local app data using containers on macOS](https://developer.apple.com/documentation/security/protecting-local-app-data-using-containers-on-macos) 與 [Michael Tsai: Group Container Names in Sequoia](https://mjtsai.com/blog/2024/09/11/group-container-names-in-sequoia/)（記錄 Sequoia 對未合規或外部存取 Group Container 觸發 `"... would like to access data from other apps"` 提示之行為）。
+- 另可參考 [Protecting local app data using containers on macOS](https://developer.apple.com/documentation/security/protecting-local-app-data-using-containers-on-macos) 與 [Michael Tsai: Group Container Names in Sequoia](https://mjtsai.com/blog/2024/09/11/group-container-names-in-sequoia/)。
 
 ### 3. 本機實測結果
 
@@ -200,14 +248,22 @@ du: /Users/<user>/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac: Operati
 
 ### 4. Obliterator 若要做相關功能的前提
 
-檢視本專案現況（[build-app.sh](file:///Users/<user>/<workspace>/build-app.sh)、[cleaner.py](file:///Users/<user>/<workspace>/cleaner.py)、[app_engine.py](file:///Users/<user>/<workspace>/app_engine.py) 與 `dist/Obliterator.app/Contents/Info.plist`）：
-- `dist/Obliterator.app` 目前為 **非沙盒** 且採用 **ad-hoc 簽章**（`codesign --force --sign -`），`Info.plist` 僅宣告桌面／文件／下載／外接磁碟權限說明，沒有 `NSAppDataUsageDescription`。
-- `cleaner.py` 的 `SYSTEM` 清單明確將 `~/Library` 列為系統保護路徑，任何掃描皆不得將其列為可搬移候選。
+檢視本專案現況（[build-app.sh](../../build-app.sh)、[cleaner.py](../../cleaner.py)、[app_engine.py](../../app_engine.py) 與 [Info.plist](../../dist/Obliterator.app/Contents/Info.plist)）：
+- `dist/Obliterator.app` 目前為 **非沙盒** 且採用 **ad-hoc 簽章**（`codesign --force --sign -`），`Info.plist` 僅宣告桌面／文件／下載／外接磁碟權限說明，沒有 `NSAppDataUsageDescription`；`cleaner.py` 的 `SYSTEM` 清單將 `~/Library` 列為系統保護路徑。
+- 本機檢查 `Obliterator.app` 簽章指定需求（designated requirement）如下：
 
-因此，Obliterator 若要存取（甚至僅唯讀統計）其他 App 容器，必須滿足以下前提：
-1. **穩定的程式碼簽章身份**：ad-hoc 簽章在每次執行 `./build-app.sh` 重建後會變更程式雜湊（CDHash），導致 macOS TCC 權限（完全取用磁碟權限或 App Data 同意）失效或反覆重問；必須改用穩定的簽章憑證。
-2. **使用者明確授權 TCC 權限**：由使用者在「系統設定 → 隱私權與安全性 → 完全取用磁碟」手動開啟 Obliterator（以避開逐一容器彈窗），或在 `Info.plist` 加入 `NSAppDataUsageDescription` 走單一 App Data 授權提示；而對於 Sequoia+ 受 SIP 保護的 `Group Containers`（`VUTU7AKEUR.jp.naver.line.mac`），不屬於該 App Group 的第三方 App 仍可能受限制，不能假設必然可讀可寫。
-3. **釐清「移到垃圾桶＋可還原」的衝突（若涉及寫入）**：若強行將運行中 App 的容器檔案移到 `~/.Trash`，除了與 LINE 併發競爭損毀資料風險外，還原寫回受 TCC/SIP 保護的容器路徑也會受權限阻擋或與 LINE 重建的檔案衝突。
+```text
+$ codesign -d -r- dist/Obliterator.app 2>&1
+Executable=/Users/<user>/<workspace>/dist/Obliterator.app/Contents/MacOS/FileCleaner
+# designated => cdhash H"6457533b5d7901c9b0fd5b931f0099acf99cdb63"
+```
+
+將 Obliterator 讀取或盤點 App 容器的前提依授權途徑拆開說明（**穩定簽章並非啟動唯讀盤點的唯一或絕對前提**）：
+
+1. **(a) macOS 14 Sonoma 起執行期存取提示（App Data）**：當 Obliterator 嘗試讀取其他 App 的 Data Container 時，系統於存取當下跳出使用者同意提示，授權持續至該次程式結束（WWDC23 10053；可在 `Info.plist` 加入 `NSAppDataUsageDescription` 說明用途）。此路徑**不要求預先具備穩定簽章或 Full Disk Access**即可執行當次唯讀盤點，但每次重開需再確認（且對 Sequoia+ 受 SIP 保護的 Group Container 仍可能受阻）。
+2. **(b) 使用者透過 `NSOpenPanel` 主動選取資料夾**：由使用者在檔案選擇器自行指定目標目錄（`app/ContentView.swift` 目前即採用 `NSOpenPanel`）；但針對 TCC/SIP 保護的容器子目錄，實際能否不經額外提示穿透子目錄仍受 macOS 當下版本政策約束（未於 `Obliterator.app` 實測，標「未驗證」）。
+3. **(c) 若要跨版本／跨重建保留「完全取用磁碟權限」（Full Disk Access），才需要穩定簽章**：[eclecticlight.co (2018-10-02)](https://eclecticlight.co/2018/10/02/how-privacy-protection-is-enforced-through-the-attribution-chain/) 指出 ad-hoc 簽章本機亦可手動授予 TCC/FDA（`"But it's possible, it seems, to run app bundles via TCC/FDA that you have code-signed yourself ad-hoc with codesign -f –deep -s – /path/to/App.app."`）。但實測 `codesign -d -r- dist/Obliterator.app` 顯示其 designated requirement 直接綁定當前二進位 `cdhash`；因此**推論**每次 `./build-app.sh` 重建改變 `cdhash` 後，先前手動授予的 TCC/FDA 權限會失效或須重新授權。唯有希望跨重建長期保留 FDA 免重設時，才需要改用穩定簽章憑證。
+4. **若涉及「移到垃圾桶＋還原」的額外阻礙**：即使取得讀取權限，將運行中 App 的容器檔案移至 `~/.Trash` 仍有與 LINE 競態損毀資料的風險，且事後還原寫回受 TCC/SIP 保護的容器路徑也可能被阻擋或與 LINE 新建檔案衝突。
 
 ---
 
@@ -215,31 +271,32 @@ du: /Users/<user>/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac: Operati
 
 逐條查證主線基線（`spec.md`「已知資料」共 6 項）：
 
-1. **本機進程、記憶體與 Framework 基線**：**確認（並更正即時變動數值）**
+1. **本機進程、記憶體與 Framework 基線**：**確認（並更新即時數值、補齊取得證據的實際指令）**
    - 基線稱：`ps -p 704` → ELAPSED `04-13:12:53`；`top -l 1 -pid 704` → MEM `1433M`、#TH 47；`sysctl hw.memsize` → 16 GB；`LINE.app/Contents/Frameworks` 含 QtQuick、QtQml。
-   - 本次實測（2026-12-01）：PID 仍為 `704`，`ELAPSED` 更新為 `04-13:38:09`；`top -l 1 -pid 704` 更新為 `MEM 1422M`、**`CMPRS 1398M`**、`#TH 31`（由基線 47 降為 31）；`sysctl hw.memsize` 為 `17179869184`（16 GiB）無誤；`LINE.app/Contents/Frameworks` 確實包含 `QtQuick.framework`、`QtQml.framework`（及 Qt 6 相關模組與 `libskottie.1.dylib`）。來源：本節上文 `ps`、`top`、`sysctl`、`ls` 實測輸出。
+   - 查證結果：PID 仍為 `704`，本次重測 `ps -p 704,4440,56228,56229 -o pid,ppid,etime,%cpu,%mem,rss,vsz,comm` 更新為 `ELAPSED 04-13:38:09`；`top -l 1 -pid 704` 更新為 `MEM 1422M`、`CMPRS 1398M`、`#TH 31`；`sysctl hw.memsize` 為 `17179869184`（16 GiB）；`ls /Applications/LINE.app/Contents/Frameworks | grep -E 'QtQuick|QtQml|QtWidgets|skottie'` 與 `otool -L /Applications/LINE.app/Contents/MacOS/LINE` 確認含 `QtQuick.framework`、`QtQml.framework`（Qt `6.6.3`）與 `QtWidgets.framework`、`libskottie.1.dylib`。
 
 2. **官方 LINE 清除快取說明（`contentId=20005079`）**：**確認**
    - 基線稱：官方 <https://help.line.me/line?contentId=20005079> 「Clearing cached data to make LINE run faster」：Settings → Data → Cached data → Delete；「will not delete other data, such as your chat history」。
-   - 查證結果：完全相符。透過網頁搜尋取得 [help.line.me/?contentId=20005079](https://help.line.me/line/?contentId=20005079) 與 [categoryId/20000139/pc?lang=en](https://help.line.me/line/ios/categoryId/20000139/pc?lang=en) 原文：`"Deleting your cached data will not delete other data, such as your chat history."` 及 `Settings > Data > Cached data > Delete`（同時補充本機二進位另顯示有獨立的相簿快取清除按鈕 `btClearAlbumCachedData` 與危險的聊天記錄刪除按鈕 `btClearLocalChatHistory`）。
+   - 查證結果：透過搜尋取得 [help.line.me/line/?contentId=20005079](https://help.line.me/line/?contentId=20005079) 與 [categoryId/20000139/pc?lang=en](https://help.line.me/line/ios/categoryId/20000139/pc?lang=en) 原文：`"Deleting your cached data will not delete other data, such as your chat history."` 與 `Settings > Data > Cached data > Delete`（註：官方文件另有手機版 `Settings → Chats` 路徑寫法；本機二進位另顯示 `btClearAlbumCachedData` 與 `btClearLocalChatHistory`）。
 
-3. **opticlear.app 文章與「無獨立快取資料夾」說法**：**未驗證（原網頁查無索引），且「無獨立快取資料夾」部分更正**
-   - 基線稱：`opticlear.app` 的文章說 LINE 沒有獨立的快取資料夾，快取和聊天資料混放，「Don't delete the whole data folder」。
-   - 查證結果：以 `site:opticlear.app` 及精確字串 `"Don't delete the whole data folder"` 搜尋皆未在公開索引中查獲該文章，故**該文章原文標記「未驗證」**。同時依本機 `LINE` 二進位字串（`Data/Cache/`、`[CacheMigrationManager]`、`btClearAlbumCachedData`）與外部紀錄（[Qiita](https://qiita.com/shge/items/d73db7d55c7075c7426a) 的 `.../Data/Cache`、[GitHub #39](https://github.com/che-telegram-mcp/plugin-upgrade/issues/39) 的 `.../Data/db/`），**更正**「沒有獨立快取資料夾」的說法——LINE 內部確實分有 `Data/Cache/` 等子目錄，並非完全混成一包；但因它們全部共居於 `.../jp.naver.line/Data/` 下，所以「不可直接刪除整個 `Data` 資料夾／容器」的核心警告仍然成立。
+3. **opticlear.app 文章與「無獨立快取資料夾」說法**：**未驗證（原網頁全文未能取得），「有快取子目錄」僅為推論**
+   - **基線轉述的廠商說法（未驗證）**：基線指 `opticlear.app` 稱 LINE 沒有獨立快取資料夾、快取與聊天資料混放，並引用 `"Don't delete the whole data folder"`。主線提供其實際網址為 <https://opticlear.vercel.app/uninstall-line-mac/>（索引頁 <https://opticlear.app/guides>），但本環境的搜尋工具（`search_web`，且 shell 無網路）未能檢索到該頁原文或 `"Don't delete the whole data folder"` 原句，故**廠商原文與該篇所列之歷史路徑皆標為「未驗證」**。
+   - **本機二進位線索（推論）**：本機 `LINE` 二進位含有 `Data/Cache/` 字串、`[CacheMigrationManager]` 及分別的 `btClearCachedData`／`btClearAlbumCachedData` 按鈕鍵，由此**推論** LINE 內部應有 `Data/Cache/` 等快取子目錄，而非完全沒有區分快取路徑。
+   - **本機未確認路徑（未驗證）**：因 `strings /Applications/LINE.app/Contents/MacOS/LINE | grep -c 'jp\.naver\.line/Data'` 為 `0`，且本機 `~/Library/Containers/jp.naver.line.mac/Data` 遭 TCC 阻擋讀取，容器內實際子目錄名稱與位置**未驗證**；惟因所有資料均位於同一沙盒容器內，「不要整包刪除 Data 容器」的風險方向與本機 entitlements（`app-sandbox = true`）及 [LINE Help](https://help.line.me/line/ios/categoryId/20000138/pc?lang=en) 警告一致。
 
 4. **本機讀取 LINE 容器權限受阻**：**確認**
    - 基線稱：`~/Library/Containers/jp.naver.line.mac/Data` 與 `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac` 用 `ls`、`du` 讀取 → `Operation not permitted`。
-   - 查證結果：本機實測 `ls -la` 與 `du -sh` 均照實輸出 `Operation not permitted`（詳見「存取限制」輸出區塊）。
+   - 查證結果：本機實測 `ls -la` 與 `du -sh` 均原樣輸出 `Operation not permitted`（見「存取限制」輸出區塊）。
 
-5. **WWDC23 Session 10053 與 macOS Sequoia Group Containers SIP 保護**：**確認（並更正／補充可驗證官方來源）**
+5. **WWDC23 Session 10053 與 macOS Sequoia Group Containers SIP 保護**：**確認（並補充可驗證之官方來源）**
    - 基線稱：WWDC23 session 10053 指 Sonoma 起存取其他 App data container 會要求同意，已有完全取用磁碟權限的工具不會再跳提示；Sequoia 起 Group Containers 受 SIP 保護（引自 `developer.apple.com/forums/thread/756701`）。
    - 查證結果：
-     - WWDC23 Session 10053（[developer.apple.com/videos/play/wwdc2023/10053/](https://developer.apple.com/videos/play/wwdc2023/10053/)）**確認**，原文：`"For backup utilities or disk-management tools that have already been granted Full Disk Access, no additional prompt will be shown at time of access, since people have already chosen to allow these apps access to all files."`
-     - Sequoia Group Containers 受 SIP 保護之技術事實**確認**，但原引用的 `developer.apple.com/forums/thread/756701` 在公開搜尋索引中查無原文內容（該論壇連結標「未驗證」）；已由 Apple 官方文件（[accessing_app_group_containers_in_your_existing_macos_app](https://developer.apple.com/documentation/security/accessing_app_group_containers_in_your_existing_macos_app)）直接**確認**：`"In macOS 15 and later, app group containers offer System Integrity Protection for your app's local files even if the app doesn't have the App Sandbox capability."`
+     - WWDC23 Session 10053（[developer.apple.com/videos/play/wwdc2023/10053/](https://developer.apple.com/videos/play/wwdc2023/10053/)）**確認**：`"For backup utilities or disk-management tools that have already been granted Full Disk Access, no additional prompt will be shown at time of access, since people have already chosen to allow these apps access to all files."`
+     - Sequoia Group Containers 受 SIP 保護之技術事實**確認**，原引用 `developer.apple.com/forums/thread/756701` 在公開搜尋索引中查無原文（該論壇連結標「未驗證」），已由 Apple 官方文件（[accessing_app_group_containers_in_your_existing_macos_app](https://developer.apple.com/documentation/security/accessing_app_group_containers_in_your_existing_macos_app)）直接**確認**：`"In macOS 15 and later, app group containers offer System Integrity Protection for your app's local files even if the app doesn't have the App Sandbox capability."`
 
-6. **基線初步建議（不做 LINE 快取刪除，改做唯讀盤點並引導內建清理）**：**確認方向，並補充必要前提**
+6. **基線初步建議（不做 LINE 快取刪除，改做唯讀盤點並引導內建清理）**：**確認方向，並釐清前提條件**
    - 基線稱：不做「LINE 快取刪除」；改做唯讀的「App 容器容量盤點」，並引導使用者用 LINE 內建清除。
-   - 查證結果：**確認**此方向最符合 Obliterator「不損資料、可還原」的定位；但補充查證指出：即使只是唯讀「App 容器容量盤點」，依現行 Obliterator 的 `~/Library` 保護策略與 ad-hoc 簽章現況，仍須滿足「穩定簽章＋使用者授權 TCC（Full Disk Access／App Data）」才能讀取容器大小，並非開箱立即可讀。
+   - 查證結果：**確認**「不做 LINE 快取刪除」最符合 Obliterator「不損資料、可還原」的定位；並釐清唯讀盤點的前提：依 `cleaner.py` 現況 `~/Library` 受保護，若開放唯讀盤點可透過 macOS 14+ 執行期 App Data 提示（單次工作階段有效）或 `NSOpenPanel` 完成，僅在需要跨重編譯保留 Full Disk Access 時才需改用穩定簽章。
 
 ---
 
@@ -249,39 +306,36 @@ du: /Users/<user>/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac: Operati
 
 ### 建議做什麼
 
-1. **維持一般磁碟清理作為主軸，協助降低整機記憶體／Swap 壓力**
-   - 本機 16 GB 機器處於高記憶體壓縮與高 Swap 狀態，保持充足的 SSD 可用空間對 macOS 虛擬記憶體與壓縮交換至關重要；Obliterator 現有的大型檔案、舊安裝檔與重複檔清理已能安全貢獻於此。
-2. **將「唯讀 App 容器容量盤點＋內建清理引導」列為有條件的後續候選項目**
-   - 若未來決定支援針對通訊軟體的診斷協助，應僅止於**唯讀計算各 App 容器佔用容量**，並在介面呈現「請使用 LINE 內建：設定 → 資料 → 快取資料 → 刪除」的清楚步驟與防呆提醒（警告勿點「聊天歷史記錄 → 刪除」）。
-   - **前提條件**：僅能在取得使用者明確授予 TCC 權限（Full Disk Access 或 App Data），且打包流程改用穩定簽章憑證後才具可行性；對無法讀取的容器則明確顯示「未授權讀取」而非誤報為 0 bytes。
+1. **維持一般磁碟清理作為主軸（僅限於可用空間不足的情況）**
+   - 實測本機 `/System/Volumes/Data` 已用 `385Gi / 460Gi`（使用率 `94%`，僅餘 `27Gi`）。當磁碟剩餘空間不足、可能壓縮 macOS 虛擬記憶體 swap 檔所需之可用空間時，Obliterator 現有針對一般目錄的大型檔案、舊安裝檔與重複檔清理可協助釋放 SSD 空間（註：釋放磁碟空間**僅解決空間不足**，不代表能直接降低記憶體壓力或解決 LINE 記憶體壓縮）。
+2. **將「唯讀 App 容器容量盤點＋LINE 內建清理引導」列為有條件的後續候選項目**
+   - 若未來決定提供通訊軟體空間健檢，應僅止於**唯讀計算容器總大小**（不深入修改內部檔案），並引導使用者回到 LINE 內建清除（提醒勿點「聊天記錄 → 刪除」）。
+   - **前提條件**：先區分授權途徑——使用 macOS 14+ App Data 執行期授權（於 `Info.plist` 加 `NSAppDataUsageDescription`，授權至程式結束）或 `NSOpenPanel` 由使用者選取；若希望跨重建長期保存「完全取用磁碟權限」，才須把 ad-hoc 簽章改為穩定憑證；對無權限或受 Sequoia+ SIP 保護而 `Operation not permitted` 的容器明確標示「未授權讀取」。
 
 ### 建議不做什麼
 
 1. **不做「從外部刪除／搬移 LINE 快取或容器檔案」**
-   - LINE 快取與加密聊天資料庫（`db/<uid>.edb`）同位於 `.../jp.naver.line/Data/` 下，且檔案名稱與快取失效邏輯屬於私有實作，沒有官方穩定的外部清理契約。
-   - Obliterator 的核心保證是「只移到垃圾桶、可還原」；但將運作中的 App 容器檔案移入 `~/.Trash` 可能與 LINE 發生併發競態（尤其 WAL/SHM 檔），且事後還原回受 TCC/SIP 保護的容器路徑極易受阻或覆蓋衝突。
+   - LINE 容器內快取與加密資料庫（`wxSQLite`）共存於受保護沙盒內，外部直接刪檔缺乏官方清理契約且後果**未驗證**；將運行中容器檔案移入 `~/.Trash` 不僅可能與 LINE 併發競爭，事後還原回受 TCC/SIP 保護的容器路徑也極易受阻或覆蓋衝突。
 2. **不放寬 `cleaner.py` 對 `~/Library` 的預設全域保護**
-   - 繼續把 `~/Library` 排除在可勾選移至垃圾桶的範圍之外，防止一般掃描將 App 資料庫、Keychain 或偏好檔列為可清理大型檔案。
-3. **不對 LINE 執行自動強制結束或對加密 `.edb` 執行 `VACUUM`**
-   - 強行對使用 `wxSQLite` 加密的運行中資料庫進行外部寫入或強制殺行程有高度損毀資料庫之虞。
+   - 維持一般掃描對 `~/Library` 的保護，避免誤將 App 資料庫、Keychain 或設定檔列為可搬移大型檔案。
+3. **不對 LINE 執行自動強制結束或對加密資料庫執行外部 `VACUUM`**
+   - 加密 SQLite 金鑰不明且外部強制寫入／殺行程有損毀資料之虞。
 
 ---
 
 ## 使用者現在可做
 
-不需寫任何程式、也不需更動系統權限，Stanley 現在可以立即依序做這四件事：
+> 說明：以下第 1、2 項的效能改善幅度均為**推論**，請實際操作後觀察切換體感是否改善；官方文件對設定路徑有 `Settings → Chats`（行動版）與 `Settings → Data`（PC/Mac 版）兩種寫法，以下請以你本機 LINE 26.6.0 實機介面為準。
 
-1. **完整結束並重開 LINE（預期最有感）**
-   - 用 `Cmd + Q`（或 LINE 左下角選單 → 退出）完整關閉已連跑 4 天半的 LINE，再重新開啟。
-   - **作用**：立即清空目前高達 `1422M` 且 98% 處於壓縮狀態（`CMPRS 1398M`）的記憶體累積與 3,900 萬次缺頁負擔，讓切換聊天室暫時回到輕量狀態。
-2. **關閉消耗資源與觸發本地查詢的聊天功能**
-   - 在 LINE **設定 → 聊天** 中，將 **「顯示建議貼圖」** 關閉（減少每次切換與輸入對 `auto-suggest` 本地 SQLite 資料庫的即時查詢）。
-   - 在同頁面視需要關閉 **「自動播放 GIF」／影片自動播放**，減少切換至多媒體群組時 `QtQuick` 與 `MediaService.xpc` 的即時解碼尖峰。
-3. **執行 LINE 內建的快取清除（安全、不刪對話）**
-   - 在 LINE **設定 → 資料 → 快取資料 → 刪除**（參考 [官方說明](https://help.line.me/line/?contentId=20005079)）。
-   - 可一併檢查同頁面的相簿快取清除項目；⚠️ **務必看清不要按到「聊天歷史記錄 → 刪除」**（刪除後無法復原）。
-4. **釋放整機記憶體壓力（針對 16 GB RAM 環境）**
-   - 本機目前 `PhysMem: 15G used`、`5308M compressor`、僅餘 `128M` 可用記憶體。建議關閉長期閒置的瀏覽器分頁或高記憶體背景軟體，能直接減少 macOS 把 LINE 記憶體頁壓縮與 swap out 的頻率，比單純清理 LINE 磁碟快取更能從根本改善切換卡頓。
+1. **嘗試完整結束並重開 LINE（推論效果最大，待實測驗證）**
+   - 使用 `Cmd + Q`（或 LINE 選單退出）完整關閉已連跑 4.5 天的 LINE 後重開。
+   - **推論**：重開會釋放目前累計 `1422M` 且 98% 處於壓縮區的記憶體佔用，可作為驗證「記憶體壓縮是否為主因」的第一步；實際改善程度待重開後實測。
+2. **關閉消耗資源與觸發查詢的聊天設定（推論，介面名稱以實機為準）**
+   - 進入 LINE 設定的聊天相關分頁，關閉「建議貼圖／自動推薦貼圖」（推論可減少每次切換與輸入時對 `auto-suggest` 本地 SQLite 資料庫的即時查詢）與「自動播放 GIF／影片」（推論可減少進入多媒體群組時 `MediaService.xpc` 與混合元件的即時解碼負載）。
+3. **使用 LINE 內建清除快取（官方確認安全，不刪文字對話）**
+   - 依 [LINE Help](https://help.line.me/line/?contentId=20005079) 指示前往「設定 → 資料 → 快取資料 → 刪除」（並可檢視同頁面相簿快取選項）。⚠️ **務必避開同頁面的「聊天記錄 → 刪除」**（官方明載刪除後無法復原）。
+4. **檢查整機記憶體與磁碟剩餘空間**
+   - 本機 16 GiB RAM 目前 `PhysMem: 15G used`、`128M unused`、且系統卷使用率達 `94%`（餘 `27Gi`）。適時關閉高記憶體佔用的閒置程式／瀏覽器分頁並維持合理 SSD 剩餘空間，可減少系統進入高壓縮與頻繁 swap 的機率（改善幅度屬**推論**）。
 
 ---
 
@@ -289,8 +343,10 @@ du: /Users/<user>/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac: Operati
 
 | 未驗證項目 | 為何未驗證 | 驗證方法 |
 | --- | --- | --- |
-| 本機 `~/Library/Containers/jp.naver.line.mac/Data` 與 `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac` 內實際檔案清單與容量（含 `Cache/`、`Sticker/`、`db/<uid>.edb` 與 `-wal` 大小） | 執行環境無完全取用磁碟權限，遭 macOS TCC 阻擋（`Operation not permitted`） | 在 Finder 按 `Cmd + Shift + G` 直接開啟該路徑檢視（Finder 具系統層存取），或在系統設定暫時授予終端機「完全取用磁碟」後執行唯讀的 `du -sh` 與 `ls -lh` |
-| LINE 26.6.0 UI 上「設定 → 資料」三個按鈕（含 `btClearAlbumCachedData`）的繁中確切名稱與清除前後實際釋放空間 | 依限制不操作、不修改／清理 LINE 實機狀態與檔案 | 開啟 LINE「設定 → 資料」對照介面文字，並在授權可讀容器的環境下記錄點擊「刪除快取」前後的 `Data/Cache/` 容量變化 |
-| `opticlear.app` 原文網頁內容與 `"Don't delete the whole data folder"` 原句 | 以 `site:opticlear.app` 及原句搜尋公開索引皆無紀錄 | 在具外網的瀏覽器直接造訪 `opticlear.app` 站內搜尋 LINE 相關文章核對 |
-| <https://developer.apple.com/forums/thread/756701> 原討論串內容 | 公開搜尋索引未收錄該 thread ID（技術事實已改由 Apple 官方文件確認） | 使用瀏覽器登入 Apple Developer Forums 直接檢視該 URL |
-| 切換聊天室瞬間「記憶體解壓 vs. 加密 SQLite 查詢 vs. QML Delegate 重建」三者的精確耗時佔比 | 本次未對執行中 `PID 704` 進行動態採樣或 Instruments 剖析 | 在切換卡頓發生當下執行唯讀的 `sample 704 5` 或使用 Xcode Instruments（Time Profiler / System Trace）錄製切換瞬間呼叫堆疊 |
+| 切換聊天室當下是否真的觸發大量 page-in／解壓縮（或何者為真正瓶頸） | 本次 `top -l 1 -pid 704` 取樣時 LINE 為 `sleeping`，且 `FAULTS`/`PAGEINS`/`swapins` 皆為累計值；未執行動態 profiling | 在「閒置」與「連續切換聊天室期間」各執行 `top -l 2 -pid <pid> -stats pid,mem,cmprs,faults,pageins` 比較增量；另可用 `sample <pid> 5` 或 Xcode Instruments 錄製切換瞬間呼叫堆疊 |
+| 本機 `~/Library/Containers/jp.naver.line.mac/Data` 與 `~/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac` 內實際子目錄（如 `Cache/`、`db/`）、檔案名與各自容量 | 執行環境無完全取用磁碟權限，遭 macOS TCC 阻擋（`Operation not permitted`），且二進位中 `jp.naver.line/Data` 字串為 `0` | 在 Finder 按 `Cmd + Shift + G` 開啟該路徑檢視，或於系統設定暫時授予終端機「完全取用磁碟」後執行唯讀 `du -sh` 與 `ls -lh` |
+| 從外部手動刪除 LINE `Cache` 目錄或整包容器的實際後果（是否遺失資料、是否破壞索引、是否必重登） | 不得刪改 LINE 任何檔案；官方僅保證「App 內建清除快取」不刪對話，且 LINE 同時宣告 `keychain-access-groups` | 於隔離測試帳號／測試機備份容器後，實測外部移除快取或容器後的 LINE 啟動與對話完整性表現 |
+| LINE 26.6.0 Mac 實機「設定 → 資料／聊天」各項目（`btClearCachedData`、`btClearAlbumCachedData`、建議貼圖與自動播放設定）的繁中確切名稱與清除前後容量變化 | 依限制不操作或修改 LINE 實機狀態（且官方文件有 `Chats`／`Data` 兩種寫法，`opensource_notice.txt` 標註版本亦為 `26.4.1`） | 開啟 LINE 26.6.0 設定頁面確認繁中 UI 標籤，並在授權讀取容器下比對清除前後容量 |
+| PID `704` 實際執行架構是否為原生 `Apple`（而非 Rosetta `Intel`） | 雖已知系統為 `arm64` 且二進位為 Universal，但未檢視活動監視器「種類」欄或 `sysctl.proc_translated` | 打開 macOS「活動監視器」查看 `LINE` 程序的「種類」欄為 `Apple` 或 `Intel` |
+| `opticlear` 文章原文（<https://opticlear.vercel.app/uninstall-line-mac/>、索引 <https://opticlear.app/guides>）與歷史路徑詳情 | shell 無網路且 `search_web` 無法直接抓取該頁面全文，搜尋索引亦查無該頁原文引句 | 用具外網之瀏覽器開啟該網址與索引頁，逐字核對廠商原句與其所列路徑 |
+| <https://developer.apple.com/forums/thread/756701> 原討論串全文 | 公開搜尋索引未收錄該 thread ID（技術事實已改由 Apple 官方文件確認） | 登入 Apple Developer Forums 瀏覽器開啟該 URL 核對 |
