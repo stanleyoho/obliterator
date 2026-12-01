@@ -18,6 +18,7 @@ enum HistoryTests {
         try testCorruptHistoryWithoutBackup()
         try testFailedRenameDisablesWrites()
         try testUnreadableHistoryDisablesWrites()
+        try testDanglingHistorySymlinkDisablesWrites()
         try testMissingHistoryWithBackup()
         try testMergePreservesRestoredHistory()
         try testExistingBackupDoesNotRewriteHistory()
@@ -84,6 +85,24 @@ enum HistoryTests {
             try setMode(0o600, at: url)
             precondition(store.save([previous]) == HistoryStore.writeFailureNote)
             try expectBytes(corrupt, at: url)
+        }
+    }
+
+    static func testDanglingHistorySymlinkDisablesWrites() throws {
+        try withHistory { _, url, store in
+            let target = "missing-history.json"
+            try files.createSymbolicLink(atPath: url.path, withDestinationPath: target)
+            let result = store.load(backupReceipts: [receipt])
+            precondition(!store.isWritable, "A dangling history symlink must disable writes")
+            precondition(result.records.map(\.receipt) == [receipt])
+            precondition(result.note?.contains("無法讀取") == true)
+            precondition(result.note?.contains("Finder") == true)
+            let targetAfterLoad = try files.destinationOfSymbolicLink(atPath: url.path)
+            precondition(targetAfterLoad == target)
+            let saveNote = store.save([previous])
+            precondition(saveNote == HistoryStore.writeFailureNote)
+            let targetAfterSave = try files.destinationOfSymbolicLink(atPath: url.path)
+            precondition(targetAfterSave == target)
         }
     }
 

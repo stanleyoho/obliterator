@@ -36,7 +36,7 @@ struct HistoryStore {
                     note = "操作紀錄檔無法另存。這次開啟 App 期間不會寫入紀錄檔，請在 Finder 的垃圾桶中確認。"
                 }
             }
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile && historyItemIsMissing() {
             // A new installation may not have a history file yet.
         } catch {
             isWritable = false
@@ -70,6 +70,18 @@ struct HistoryStore {
             return nil
         } catch {
             return Self.writeFailureNote
+        }
+    }
+
+    private func historyItemIsMissing() -> Bool {
+        do {
+            // Inspect the directory entry itself, including a dangling symbolic link.
+            _ = try files.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as CocoaError {
+            return error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile
+        } catch {
+            return false
         }
     }
 
