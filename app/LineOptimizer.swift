@@ -118,7 +118,7 @@ enum LineTopParser {
         default: guard unit.isNumber else { return nil } // bare number means bytes
         }
         guard !number.isEmpty, let parsed = Double(number), parsed >= 0, parsed.isFinite else { return nil }
-        return Int64((parsed * multiplier).rounded())
+        return Int64(exactly: (parsed * multiplier).rounded())
     }
 }
 
@@ -332,8 +332,9 @@ enum LineApp {
 enum FolderSizeStatus: Equatable, Sendable {
     /// Sum of logical file sizes; symbolic links are not followed.
     case complete(bytes: Int64)
-    /// Some entries could not be read: at least `atLeast` bytes.
-    case incomplete(atLeast: Int64, unreadable: Int)
+    /// Some entries could not be read: at least `atLeast` bytes. `permissionDenied` of the
+    /// `unreadable` entries failed with EPERM / EACCES.
+    case incomplete(atLeast: Int64, unreadable: Int, permissionDenied: Int)
     /// The root itself could not be read (EPERM / EACCES). Size unknown, never 0.
     case denied
 }
@@ -344,14 +345,21 @@ struct FolderSizeRow: Equatable, Identifiable, Sendable {
     var id: String { path }
 }
 
+/// A parent folder (Containers / Group Containers) that could not be listed.
+struct FolderListingFailure: Equatable, Sendable {
+    var path: String
+    var permissionDenied: Bool
+}
+
 struct FolderSizeReport: Equatable, Sendable {
     var rows: [FolderSizeRow]
+    var listingFailures: [FolderListingFailure] = []
 
     var knownBytes: Int64 {
         rows.reduce(0) { total, row in
             switch row.status {
             case .complete(let bytes): total + bytes
-            case .incomplete(let atLeast, _): total + atLeast
+            case .incomplete(let atLeast, _, _): total + atLeast
             case .denied: total
             }
         }
@@ -360,25 +368,55 @@ struct FolderSizeReport: Equatable, Sendable {
     /// Text for the total row; never shows a number when nothing could be read.
     func totalText(format: (Int64) -> String) -> String {
         if isComplete { return format(knownBytes) }
-        if rows.allSatisfy({ $0.status == .denied }) { return "無權限，大小未知（不完整）" }
+        if rows.allSatisfy({ $0.status == .denied }) {
+            if listingFailures.allSatisfy(\.permissionDenied) { return "無權限，大小未知（不完整）" }
+            return "大小未知（不完整）"
+        }
         return "至少 \(format(knownBytes))（不完整）"
     }
 
     var isComplete: Bool {
-        rows.allSatisfy { if case .complete = $0.status { true } else { false } }
+        listingFailures.isEmpty && rows.allSatisfy { if case .complete = $0.status { true } else { false } }
     }
 
     var hasDenied: Bool {
         rows.contains { $0.status == .denied }
     }
+
+    /// Show the Full Disk Access explanation and button: a denied row, entries refused with
+    /// EPERM / EACCES, or a parent folder listing refused. Other read errors do not count.
+    var needsFullDiskAccess: Bool {
+        if listingFailures.contains(where: \.permissionDenied) { return true }
+        return rows.contains { row in
+            switch row.status {
+            case .denied: true
+            case .incomplete(_, _, let denied): denied > 0
+            case .complete: false
+            }
+        }
+    }
 }
 
 enum LineFolders {
+    struct Discovery: Equatable, Sendable {
+        var urls: [URL]
+        var failures: [FolderListingFailure]
+    }
+
     /// Existing LINE folders: Containers/jp.naver.line.mac*, Containers/LINE.*, Group Containers/*jp.naver.line.mac.
-    static func discover(containers: URL, groupContainers: URL) -> [URL] {
+    /// A parent that cannot be listed is recorded as a failure (ENOENT means no candidates).
+    static func discover(containers: URL, groupContainers: URL) -> Discovery {
+        var failures: [FolderListingFailure] = []
         func children(_ directory: URL) -> [URL] {
-            (try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [])) ?? []
+            do {
+                return try FileManager.default.contentsOfDirectory(
+                    at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [])
+            } catch {
+                if !isMissing(error) {
+                    failures.append(FolderListingFailure(path: directory.path, permissionDenied: isPermission(error)))
+                }
+                return []
+            }
         }
         func isDirectory(_ url: URL) -> Bool {
             (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
@@ -395,17 +433,30 @@ enum LineFolders {
                 found.append(url)
             }
         }
-        return found.sorted { $0.path < $1.path }
+        return Discovery(urls: found.sorted { $0.path < $1.path }, failures: failures)
     }
 
-    static func discoverInHome() -> [URL] {
+    /// Discovery plus sizes for the current user. nil when cancelled.
+    static func scanHome() -> FolderSizeReport? {
         let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-        return discover(containers: library.appendingPathComponent("Containers"),
-                        groupContainers: library.appendingPathComponent("Group Containers"))
+        return scan(containers: library.appendingPathComponent("Containers"),
+                    groupContainers: library.appendingPathComponent("Group Containers"))
+    }
+
+    static func scan(containers: URL, groupContainers: URL) -> FolderSizeReport? {
+        let discovery = discover(containers: containers, groupContainers: groupContainers)
+        guard var report = report(for: discovery.urls) else { return nil }
+        report.listingFailures = discovery.failures
+        return report
     }
 
     private final class Counter: @unchecked Sendable {
         var unreadable = 0
+        var permissionDenied = 0
+        func record(_ error: Error?) {
+            unreadable += 1
+            if let error, LineFolders.isPermission(error) { permissionDenied += 1 }
+        }
     }
 
     /// nil when the folder does not exist (not listed). Only reads directory listings and file sizes.
@@ -414,21 +465,24 @@ enum LineFolders {
         do {
             _ = try manager.contentsOfDirectory(atPath: url.path)
         } catch {
-            return classifyRootError(error)
+            return isMissing(error) ? nil : .denied // size unknown, never shown as 0
         }
         let counter = Counter()
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         guard let enumerator = manager.enumerator(
             at: url, includingPropertiesForKeys: keys, options: [],
-            errorHandler: { _, _ in
-                counter.unreadable += 1
+            errorHandler: { _, error in
+                counter.record(error)
                 return true
             }) else { return .denied }
         var total: Int64 = 0
         for case let item as URL in enumerator {
             if Task.isCancelled { break }
-            guard let values = try? item.resourceValues(forKeys: Set(keys)) else {
-                counter.unreadable += 1
+            let values: URLResourceValues
+            do {
+                values = try item.resourceValues(forKeys: Set(keys))
+            } catch {
+                counter.record(error)
                 continue
             }
             if values.isSymbolicLink == true { continue }
@@ -436,27 +490,31 @@ enum LineFolders {
                 if let size = values.fileSize {
                     total += Int64(size)
                 } else {
-                    counter.unreadable += 1
+                    counter.record(nil)
                 }
             }
         }
         return counter.unreadable == 0
             ? .complete(bytes: total)
-            : .incomplete(atLeast: total, unreadable: counter.unreadable)
+            : .incomplete(atLeast: total, unreadable: counter.unreadable, permissionDenied: counter.permissionDenied)
     }
 
-    private static func classifyRootError(_ error: Error) -> FolderSizeStatus? {
+    private static func posixCode(_ error: Error) -> Int32? {
         let ns = error as NSError
-        var posix: Int32?
-        if ns.domain == NSPOSIXErrorDomain { posix = Int32(ns.code) }
         if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.domain == NSPOSIXErrorDomain {
-            posix = Int32(underlying.code)
+            return Int32(underlying.code)
         }
-        if posix == ENOENT || ns.code == NSFileNoSuchFileError || ns.code == NSFileReadNoSuchFileError {
-            return nil
-        }
-        // EPERM / EACCES, and any other failure: size unknown, never shown as 0.
-        return .denied
+        return ns.domain == NSPOSIXErrorDomain ? Int32(ns.code) : nil
+    }
+
+    static func isMissing(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return posixCode(error) == ENOENT || ns.code == NSFileNoSuchFileError || ns.code == NSFileReadNoSuchFileError
+    }
+
+    static func isPermission(_ error: Error) -> Bool {
+        let code = posixCode(error)
+        return code == EPERM || code == EACCES || (error as NSError).code == NSFileReadNoPermissionError
     }
 
     /// nil when the calculation was cancelled: a partial sum is never returned.

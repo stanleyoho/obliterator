@@ -54,7 +54,7 @@ final class LineModel: ObservableObject {
         let request = capacityRequest
         isCalculating = true
         // The detached task is the one running the scan, so cancelling it stops the scan itself.
-        let work = Task.detached { LineFolders.report(for: LineFolders.discoverInHome()) }
+        let work = Task.detached { LineFolders.scanHome() }
         capacityWork = work
         Task {
             let report = await work.value
@@ -83,7 +83,7 @@ final class LineModel: ObservableObject {
     }
 
     func openLine() {
-        guard let url = lineAppURL else { return }
+        guard !isRestarting, let url = lineAppURL else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 }
@@ -104,7 +104,7 @@ struct LineView: View {
             .padding(20)
         }
         .task {
-            if model.health == nil { model.refresh() }
+            if model.health == nil && !model.isSampling { model.refresh() }
             if model.capacity == nil && !model.isCalculating { model.recalculateCapacity() }
         }
         .alert("重新啟動 LINE？", isPresented: $model.showRestartConfirm) {
@@ -121,6 +121,7 @@ struct LineView: View {
             Spacer()
             if model.isSampling { ProgressView().controlSize(.small) }
             Button("重新整理", systemImage: "arrow.clockwise") { model.refresh() }
+                .disabled(model.isRestarting)
                 .accessibilityIdentifier("line-refresh")
         }
     }
@@ -139,10 +140,11 @@ struct LineView: View {
                     Label("LINE 未執行", systemImage: "moon.zzz").font(.callout.weight(.medium))
                     if model.lineAppURL != nil {
                         Button("開啟 LINE") { model.openLine() }
+                            .disabled(model.isRestarting)
                     }
                 }
-                infoRow("實體記憶體", health.machine.physicalMemory.map { formatMemory(Int64($0)) } ?? "無法讀取")
-                infoRow("Swap 已用", health.machine.swapUsed.map { formatMemory(Int64($0)) } ?? "無法讀取")
+                infoRow("實體記憶體", health.machine.physicalMemory.map { formatMemory(Int64(clamping: $0)) } ?? "無法讀取")
+                infoRow("Swap 已用", health.machine.swapUsed.map { formatMemory(Int64(clamping: $0)) } ?? "無法讀取")
                 infoRow("記憶體壓力", health.machine.pressureLevel.map(LineAdvisor.pressureName) ?? "無法讀取")
                 infoRow("家目錄磁碟剩餘", health.machine.diskAvailable.map(formatBytes) ?? "無法讀取")
                 Text("取樣時間 \(health.takenAt.formatted(date: .omitted, time: .standard))")
@@ -282,7 +284,7 @@ struct LineView: View {
                     .accessibilityIdentifier("line-recalculate")
             }
             if let report = model.capacity {
-                if report.rows.isEmpty {
+                if report.rows.isEmpty && report.listingFailures.isEmpty {
                     Text("找不到 LINE 的資料夾。").font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(report.rows) { row in
@@ -292,7 +294,7 @@ struct LineView: View {
                         Text(statusText(row.status)).font(.callout.monospacedDigit())
                     }
                 }
-                if !report.rows.isEmpty {
+                if !report.rows.isEmpty || !report.listingFailures.isEmpty {
                     Divider()
                     HStack {
                         Text("合計").font(.callout.weight(.semibold))
@@ -301,7 +303,12 @@ struct LineView: View {
                             .font(.callout.monospacedDigit().weight(.semibold))
                     }
                 }
-                if report.hasDenied { permissionNote }
+                ForEach(report.listingFailures, id: \.path) { failure in
+                    Label("無法列出 \(failure.path)\(failure.permissionDenied ? "（無權限）" : "")，可能漏掉其中的 LINE 資料夾（不完整）",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange)
+                }
+                if report.needsFullDiskAccess { permissionNote }
             } else if model.isCalculating {
                 Text("計算中").foregroundStyle(.secondary)
             }
@@ -320,7 +327,7 @@ struct LineView: View {
     private func statusText(_ status: FolderSizeStatus) -> String {
         switch status {
         case .complete(let bytes): formatBytes(bytes)
-        case .incomplete(let atLeast, let unreadable): "至少 \(formatBytes(atLeast))（不完整，\(unreadable) 個項目無法讀取）"
+        case .incomplete(let atLeast, let unreadable, _): "至少 \(formatBytes(atLeast))（不完整，\(unreadable) 個項目無法讀取）"
         case .denied: "無權限，大小未知"
         }
     }

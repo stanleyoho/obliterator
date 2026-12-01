@@ -84,6 +84,7 @@ enum LineTests {
         precondition(parse("12M+") == 12 * MB)
         precondition(parse("3K-") == 3 * 1024)
         precondition(parse("abc") == nil)
+        precondition(LineTopParser.parseSize("1e30G") == nil)
         precondition(parse("") == nil)
 
         // header only, no data row
@@ -156,8 +157,9 @@ enum LineTests {
         try! Data(count: 100).write(to: partial.appendingPathComponent("ok.bin"))
         try! Data(count: 50).write(to: partial.appendingPathComponent("locked/hidden.bin"))
         chmod(partial.appendingPathComponent("locked").path, 0o000)
-        if case .incomplete(let atLeast, let unreadable)? = LineFolders.measure(partial) {
-            precondition(atLeast == 100 && unreadable >= 1, "atLeast=\(atLeast) unreadable=\(unreadable)")
+        if case .incomplete(let atLeast, let unreadable, let permissionDenied)? = LineFolders.measure(partial) {
+            precondition(atLeast == 100 && unreadable >= 1 && permissionDenied >= 1,
+                         "atLeast=\(atLeast) unreadable=\(unreadable) denied=\(permissionDenied)")
         } else {
             preconditionFailure("expected incomplete, got \(String(describing: LineFolders.measure(partial)))")
         }
@@ -181,7 +183,7 @@ enum LineTests {
         // total text
         func fmt(_ n: Int64) -> String { "\(n)B" }
         let completeRow = FolderSizeRow(path: "a", status: .complete(bytes: 5))
-        let partialRow = FolderSizeRow(path: "b", status: .incomplete(atLeast: 7, unreadable: 1))
+        let partialRow = FolderSizeRow(path: "b", status: .incomplete(atLeast: 7, unreadable: 1, permissionDenied: 1))
         let deniedRow = FolderSizeRow(path: "c", status: .denied)
         precondition(FolderSizeReport(rows: [completeRow, completeRow]).totalText(format: fmt) == "10B")
         precondition(FolderSizeReport(rows: [completeRow, partialRow, deniedRow]).totalText(format: fmt) == "至少 12B（不完整）")
@@ -197,11 +199,43 @@ enum LineTests {
         for name in ["ABCDE.jp.naver.line.mac", "ABCDE.other", "jp.naver.line.mac.suffix"] {
             try! fm.createDirectory(at: groups.appendingPathComponent(name), withIntermediateDirectories: true)
         }
-        let found = LineFolders.discover(containers: containers, groupContainers: groups).map(\.lastPathComponent)
+        let discovery = LineFolders.discover(containers: containers, groupContainers: groups)
+        precondition(discovery.failures.isEmpty)
+        let found = discovery.urls.map(\.lastPathComponent)
         precondition(Set(found) == ["jp.naver.line.mac", "jp.naver.line.mac.extra", "LINE.thing", "ABCDE.jp.naver.line.mac"],
                      "found \(found)")
         precondition(LineFolders.report(for: [full]) != nil)
-        precondition(LineFolders.discover(containers: root.appendingPathComponent("nope"), groupContainers: root.appendingPathComponent("nope2")).isEmpty)
+        let none = LineFolders.discover(containers: root.appendingPathComponent("nope"), groupContainers: root.appendingPathComponent("nope2"))
+        precondition(none.urls.isEmpty && none.failures.isEmpty, "ENOENT parent must not be a failure")
+
+        // one parent unreadable (chmod 000), the other readable with a LINE folder
+        let lockedParent = root.appendingPathComponent("LockedContainers")
+        try! fm.createDirectory(at: lockedParent.appendingPathComponent("jp.naver.line.mac"), withIntermediateDirectories: true)
+        let okGroups = root.appendingPathComponent("OkGroups")
+        let okLine = okGroups.appendingPathComponent("G.jp.naver.line.mac")
+        try! fm.createDirectory(at: okLine, withIntermediateDirectories: true)
+        try! Data(count: 321).write(to: okLine.appendingPathComponent("f.bin"))
+        chmod(lockedParent.path, 0o000)
+        let split = LineFolders.scan(containers: lockedParent, groupContainers: okGroups)!
+        precondition(split.rows.map { URL(fileURLWithPath: $0.path).lastPathComponent } == ["G.jp.naver.line.mac"], "\(split.rows)")
+        precondition(split.knownBytes == 321)
+        precondition(split.listingFailures.count == 1 && split.listingFailures[0].permissionDenied
+                     && split.listingFailures[0].path.hasSuffix("LockedContainers"), "\(split.listingFailures)")
+        precondition(!split.isComplete && split.needsFullDiskAccess)
+        precondition(split.totalText(format: fmt) == "至少 321B（不完整）")
+
+        // needsFullDiskAccess cases
+        let deniedRoot = FolderSizeReport(rows: [deniedRow])
+        let deniedSub = FolderSizeReport(rows: [partialRow])
+        let nonPermission = FolderSizeReport(rows: [FolderSizeRow(path: "d", status: .incomplete(atLeast: 1, unreadable: 2, permissionDenied: 0))])
+        let listingDenied = FolderSizeReport(rows: [completeRow], listingFailures: [FolderListingFailure(path: "p", permissionDenied: true)])
+        let listingOther = FolderSizeReport(rows: [completeRow], listingFailures: [FolderListingFailure(path: "p", permissionDenied: false)])
+        precondition(deniedRoot.needsFullDiskAccess)
+        precondition(deniedSub.needsFullDiskAccess)
+        precondition(listingDenied.needsFullDiskAccess && !listingDenied.isComplete)
+        precondition(!nonPermission.needsFullDiskAccess && !nonPermission.isComplete)
+        precondition(!listingOther.needsFullDiskAccess && !listingOther.isComplete)
+        precondition(!FolderSizeReport(rows: [completeRow]).needsFullDiskAccess)
         print("folders ok")
     }
 
