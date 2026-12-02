@@ -23,6 +23,7 @@ swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/
 
 swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/LocalizationTests.swift -o "$scratch/LocalizationTests"
 "$scratch/LocalizationTests"
+printf 'LocalizationTests OK\n'
 
 swiftc -swift-version 6 app/SelectionState.swift app/EngineClient.swift app/tests/SelectionTests.swift -o "$scratch/SelectionTests"
 "$scratch/SelectionTests"
