@@ -32,7 +32,7 @@ MEMBER_CALLS = [r"help", r"accessibilityLabel", r"navigationTitle", r"alert", r"
 # whatever precedes it (self.help, view.accessibilityLabel, a closing parenthesis...).
 CALL_RE = re.compile(
     r"(?:(?<!\w)(?:" + "|".join(FUNCTION_CALLS) + r")|\.(?:" + "|".join(MEMBER_CALLS) + r"))"
-    r"\s*\(?\s*(?=\")")
+    r"\s*\(?\s*(?=#*\")")
 
 # Interpolation type inference. Each rule is (regex on the expression, why).
 STRING_RULES = [
@@ -47,6 +47,12 @@ INT_RULES = [
     (r"^Int\(", "explicit Int conversion"),
 ]
 CJK = re.compile("[㐀-鿿]")
+
+
+class SourceError(ValueError):
+    def __init__(self, line, message):
+        super().__init__(message)
+        self.line = line
 
 
 def blank_comments(src):
@@ -64,9 +70,16 @@ def blank_comments(src):
                 i += 1
             out.append("  ")
             i += 2
+        elif re.match(r'#+"', src[i:i + 40]):
+            # Raw string: kept as is; extract() reports it if a call uses it as a key.
+            hashes = re.match(r"#+", src[i:]).group(0)
+            end = src.find('"' + hashes, i + len(hashes) + 1)
+            end = n - 1 if end < 0 else end + len(hashes)
+            out.append(src[i:end + 1])
+            i = end + 1
         elif src[i] == '"':
             if src[i:i + 3] == '"""':
-                raise ValueError("multi-line string literal is not supported")
+                raise SourceError(src.count("\n", 0, i) + 1, "multi-line string literal is not supported")
             j = i + 1
             depth = 0
             while j < n:
@@ -144,8 +157,8 @@ def extract(root, problems):
         raw = open(path, encoding="utf-8").read()
         try:
             code = blank_comments(raw)
-        except ValueError as error:
-            problems.append(f"{name}: {error}")
+        except SourceError as error:
+            problems.append(f"{name}:{error.line}: {error}")
             continue
         for number, line in enumerate(code.splitlines(), 1):
             if CJK.search(line):
@@ -153,6 +166,9 @@ def extract(root, problems):
         for match in CALL_RE.finditer(code):
             quote = match.end()
             line_no = code.count("\n", 0, quote) + 1
+            if code[quote] == "#" or code.startswith('"""', quote):
+                problems.append(f"{name}:{line_no}: unsupported string literal form (raw or multi-line) used as a key")
+                continue
             try:
                 segments, _ = parse_literal(code, quote)
             except ValueError as error:
@@ -202,17 +218,54 @@ def read_strings(path, problems):
     return table
 
 
-SPEC_RE = re.compile(r"%(?:(\d+)\$)?(lld|ld|lu|llu|lf|d|u|f|@)")
+PRINTF_RE = re.compile(
+    r"%(?:(\d+)\$)?([-+ #0']*)(\d+|\*)?(?:\.(\d+|\*))?(hh|h|ll|l|q|z|t|j|L)?([@diuoxXfFeEgGaAcCsSpn])")
 
 
-def specs(value):
-    """Map argument position -> full format specifier. Unnumbered specifiers count in order;
-    '%2$lld' sits at position 2. Specifiers of different types are never interchangeable."""
-    result, index = {}, 0
-    for position, kind in SPEC_RE.findall(value.replace("%%", "")):
+def parse_printf(value):
+    """Return ([(position, full symbol)], [errors]). '%%' is a literal percent sign.
+    Each specifier is %[n$][flags][width][.precision][length]conversion; the symbol keeps
+    everything except the 'n$' part, so '%5lld' and '%lld' are different symbols.
+    Unnumbered specifiers take positions 1, 2, 3 in order."""
+    found, errors, index, i = [], [], 0, 0
+    while True:
+        i = value.find("%", i)
+        if i < 0:
+            return found, errors
+        if value[i + 1:i + 2] == "%":
+            i += 2
+            continue
+        match = PRINTF_RE.match(value, i)
+        if not match:
+            errors.append(f"cannot parse the '%' at offset {i}: {value[i:i + 6]!r}")
+            i += 1
+            continue
         index += 1
-        result[int(position) if position else index] = "%" + kind
-    return result
+        position = int(match.group(1)) if match.group(1) else index
+        symbol = "%" + "".join(g or "" for g in match.groups()[1:])
+        found.append((position, symbol))
+        i = match.end()
+
+
+def compare_specs(key, value):
+    """List the differences between the key's arguments and the translation's arguments."""
+    source, source_errors = parse_printf(key)
+    target, target_errors = parse_printf(value)
+    errors = [f"{key!r}: source {e}" for e in source_errors] + [f"{key!r}: translation {e}" for e in target_errors]
+    expected = dict(source)
+    seen = {}
+    for position, symbol in target:
+        if position not in expected:
+            errors.append(f"{key!r}: translation uses argument {position} ({symbol}) that the source does not have")
+        elif symbol != expected[position]:
+            errors.append(f"{key!r}: argument {position} is {symbol} in the translation, {expected[position]} in the source")
+        if position in seen and seen[position] != symbol:
+            errors.append(f"{key!r}: argument {position} appears as both {seen[position]} and {symbol}")
+        seen.setdefault(position, symbol)
+    for position, symbol in expected.items():
+        if position not in seen:
+            errors.append(f"{key!r}: argument {position} ({symbol}) is not used by the translation")
+    return errors
 
 
 def main():
@@ -238,8 +291,9 @@ def main():
                 problems.append(f"missing zh-Hant translation: {key!r} ({where[0]})")
             elif not table[key].strip():
                 problems.append(f"empty zh-Hant translation: {key!r}")
-            elif specs(key) != specs(table[key]):
-                problems.append(f"format specifiers differ: {key!r} -> {table[key]!r}")
+            else:
+                for error in compare_specs(key, table[key]):
+                    problems.append(f"format specifiers differ: {error} (translation {table[key]!r})")
         for key in table:
             if key not in keys:
                 problems.append(f"unused key in zh-Hant table: {key!r}")

@@ -72,4 +72,5 @@ T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryS
 T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/EnginePrivacyTests.swift -o "$T/ob-privacy-tests" && "$T/ob-privacy-tests"
 T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/LocalizationTests.swift -o "$T/ob-localization-tests" && "$T/ob-localization-tests"
 python3 -B app/tests/check_localization.py
+python3 -B app/tests/check_localization_selftest.py
 ```
