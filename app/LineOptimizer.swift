@@ -140,22 +140,26 @@ enum LineAdvisor {
            uptime >= LineThresholds.restartUptimeHours * 3600 {
             let ratio = Double(compressed) / Double(footprint)
             if ratio >= LineThresholds.restartCompressionRatio {
-                reasons.append("LINE 已執行 \(Int(uptime / 3600)) 小時（門檻 \(Int(LineThresholds.restartUptimeHours)) 小時），"
-                    + "壓縮量佔記憶體 \(Int((ratio * 100).rounded()))%（門檻 \(Int(LineThresholds.restartCompressionRatio * 100))%）")
+                let hours = Int(uptime / 3600)
+                let hoursLimit = Int(LineThresholds.restartUptimeHours)
+                let ratioText = "\(Int((ratio * 100).rounded()))%"
+                let ratioLimit = "\(Int(LineThresholds.restartCompressionRatio * 100))%"
+                reasons.append(String(localized: "LINE has been running \(hours) h (threshold \(hoursLimit) h), compressed memory is \(ratioText) of its footprint (threshold \(ratioLimit))"))
             }
         }
         if let pressureLevel, pressureLevel >= LineThresholds.restartPressureLevel {
-            reasons.append("系統記憶體壓力為「\(pressureName(pressureLevel))」（門檻：警告以上）")
+            let pressure = pressureName(pressureLevel)
+            reasons.append(String(localized: "System memory pressure is \(pressure) (threshold: Warning or above)"))
         }
         return RestartAdvice(recommended: !reasons.isEmpty, reasons: reasons)
     }
 
     static func pressureName(_ level: Int) -> String {
         switch level {
-        case 1: "正常"
-        case 2: "警告"
-        case 4: "嚴重"
-        default: "未知（\(level)）"
+        case 1: String(localized: "Normal")
+        case 2: String(localized: "Warning")
+        case 4: String(localized: "Critical")
+        default: String(localized: "Unknown (\(level))")
         }
     }
 }
@@ -374,9 +378,11 @@ struct FolderSizeReport: Equatable, Sendable {
         if rows.allSatisfy({ $0.status == .denied || $0.status == .unreadable }) {
             let onlyPermission = !rows.contains { $0.status == .unreadable }
                 && listingFailures.allSatisfy(\.permissionDenied)
-            return onlyPermission ? "無權限，大小未知（不完整）" : "大小未知（不完整）"
+            return onlyPermission ? String(localized: "No permission; size unknown (incomplete)")
+                : String(localized: "Size unknown (incomplete)")
         }
-        return "至少 \(format(knownBytes))（不完整）"
+        let known = format(knownBytes)
+        return String(localized: "At least \(known) (incomplete)")
     }
 
     var isComplete: Bool {

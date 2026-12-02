@@ -54,7 +54,7 @@ enum PrivateDirectory {
     struct Failure: LocalizedError {
         let path: String
         var errorDescription: String? {
-            "操作紀錄資料夾不安全，已拒絕使用：\(path)。請確認它是屬於你的一般資料夾，不是捷徑或別人擁有的資料夾。"
+            String(localized: "The history folder is not safe and was refused: \(path). Make sure it is a regular folder you own, not a shortcut or a folder owned by someone else.")
         }
     }
 
@@ -82,22 +82,56 @@ enum PrivateDirectory {
     }
 }
 
+/// Language the engine writes its messages in: Traditional Chinese only when that is the
+/// app's first preferred localization; everything else (including an empty list) is English.
+enum EngineLanguage {
+    static func code(preferred: [String]) -> String {
+        guard let first = preferred.first, first == "zh-Hant" || first.hasPrefix("zh-Hant-") else { return "en" }
+        return "zh-Hant"
+    }
+
+    static var current: String { code(preferred: Bundle.main.preferredLocalizations) }
+}
+
+/// JSON request bodies sent to the engine. Every request carries `"lang"`.
+enum EngineRequest {
+    static func scan(roots: [String], lang: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["roots": roots, "lang": lang])
+    }
+
+    static func move(paths: [String], snapshot: Data, lang: String) throws -> Data {
+        let object = try JSONSerialization.jsonObject(with: snapshot)
+        return try JSONSerialization.data(withJSONObject: ["paths": paths, "snapshot": object, "lang": lang])
+    }
+
+    static func restore(receipt: Receipt, lang: String) throws -> Data {
+        struct Request: Encodable {
+            let receipt: Receipt
+            let lang: String
+        }
+        return try JSONEncoder().encode(Request(receipt: receipt, lang: lang))
+    }
+}
+
 struct EngineClient: Sendable {
     private let python: URL?
     private let script: URL
     private let historyDirectory: URL?
+    private let language: String
 
-    init(bundle: Bundle = .main, historyDirectory: URL? = nil) {
+    init(bundle: Bundle = .main, historyDirectory: URL? = nil, language: String = EngineLanguage.current) {
         self.python = Self.bundledPython(in: bundle)
         self.script = bundle.bundleURL.appendingPathComponent("Contents/Resources/app_engine.py")
         self.historyDirectory = historyDirectory
+        self.language = language
     }
 
-    init(python: URL?, script: URL? = nil, historyDirectory: URL? = nil) {
+    init(python: URL?, script: URL? = nil, historyDirectory: URL? = nil, language: String = EngineLanguage.current) {
         self.python = python ?? Self.bundledPython(in: .main)
         self.script = script ?? Bundle.main.url(forResource: "app_engine", withExtension: "py")
             ?? URL(fileURLWithPath: "app_engine.py")
         self.historyDirectory = historyDirectory
+        self.language = language
     }
 
     private static func bundledPython(in bundle: Bundle) -> URL? {
@@ -126,12 +160,12 @@ struct EngineClient: Sendable {
     }
 
     func scan(_ roots: [String]) async throws -> AuditOutcome {
-        let request = try JSONSerialization.data(withJSONObject: ["roots": roots])
+        let request = try EngineRequest.scan(roots: roots, lang: language)
         let data = try await run("scan", request)
         let response = try JSONDecoder().decode(ScanResponse.self, from: data)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let snapshot = object?["snapshot"], JSONSerialization.isValidJSONObject(snapshot) else {
-            throw ProtocolError(message: "掃描結果缺少檔案核對資料。請重新掃描。")
+            throw ProtocolError(message: String(localized: "The scan result is missing its file check data. Please scan again."))
         }
         return AuditOutcome(
             rows: response.rows,
@@ -141,14 +175,12 @@ struct EngineClient: Sendable {
     }
 
     func move(_ paths: [String], snapshot: Data) async throws -> [ActionResult] {
-        let object = try JSONSerialization.jsonObject(with: snapshot)
-        let request = try JSONSerialization.data(withJSONObject: ["paths": paths, "snapshot": object])
+        let request = try EngineRequest.move(paths: paths, snapshot: snapshot, lang: language)
         return try await action("move", request)
     }
 
     func restore(_ receipt: Receipt) async throws -> [ActionResult] {
-        struct Request: Encodable { let receipt: Receipt }
-        let request = try JSONEncoder().encode(Request(receipt: receipt))
+        let request = try EngineRequest.restore(receipt: receipt, lang: language)
         return try await action("restore", request)
     }
 
@@ -164,7 +196,7 @@ struct EngineClient: Sendable {
                   let attributes = try? files.attributesOfItem(atPath: python.resolvingSymlinksInPath().path),
                   attributes[.type] as? FileAttributeType == .typeRegular,
                   files.isExecutableFile(atPath: python.path) else {
-                throw ProtocolError(message: "掃描引擎的 Python 執行檔缺失或無法執行。請重新下載 Obliterator。")
+                throw ProtocolError(message: String(localized: "The scan engine's Python program is missing or cannot run. Please download Obliterator again."))
             }
             if let historyDirectory, command != "scan" {
                 let parent = historyDirectory.deletingLastPathComponent()
@@ -217,7 +249,7 @@ struct EngineClient: Sendable {
                 let details = (try? String(contentsOf: errorOutput, encoding: .utf8))?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 throw ProtocolError(message: details.flatMap { $0.isEmpty ? nil : $0 }
-                    ?? "清理引擎未能完成操作（\(process.terminationStatus)）。")
+                    ?? String(localized: "The cleanup engine could not finish (exit status \(Int(process.terminationStatus)))."))
             }
             return try Data(contentsOf: output, options: [.mappedIfSafe])
         }.value

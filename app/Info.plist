@@ -4,6 +4,12 @@
 <dict>
     <key>CFBundleDisplayName</key><string>Obliterator</string>
     <key>CFBundleName</key><string>Obliterator</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hant</string>
+    </array>
     <key>CFBundleIdentifier</key><string>com.stanley.file-cleaner</string>
     <key>CFBundleExecutable</key><string>FileCleaner</string>
     <key>CFBundleIconFile</key><string>ObliteratorIris</string>
@@ -12,10 +18,10 @@
     <key>CFBundleVersion</key><string>6</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHumanReadableCopyright</key><string>Stanley</string>
-    <key>NSDownloadsFolderUsageDescription</key><string>掃描你選取的下載檔案，並在你確認後進行清理。</string>
-    <key>NSDocumentsFolderUsageDescription</key><string>掃描你選取的文件資料夾，並在你確認後進行清理。</string>
-    <key>NSDesktopFolderUsageDescription</key><string>掃描你選取的桌面檔案，並在你確認後進行清理。</string>
-    <key>NSRemovableVolumesUsageDescription</key><string>唯讀掃描你選取的外接磁碟資料夾。</string>
-    <key>NSAppDataUsageDescription</key><string>唯讀計算 LINE 資料夾大小，不會修改或刪除任何檔案。</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Scans the Downloads files you choose and cleans them up only after you confirm.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Scans the Documents folders you choose and cleans them up only after you confirm.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Scans the Desktop files you choose and cleans them up only after you confirm.</string>
+    <key>NSRemovableVolumesUsageDescription</key><string>Scans the external-disk folders you choose, read-only.</string>
+    <key>NSAppDataUsageDescription</key><string>Calculates the size of LINE folders, read-only. It never changes or deletes any file.</string>
 </dict>
 </plist>

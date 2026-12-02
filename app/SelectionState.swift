@@ -26,17 +26,17 @@ struct AuditSelection {
 
     func blockReason(for row: AuditRow) -> String? {
         if !row.selectable {
-            return "此項受保護或需另外檢查"
+            return String(localized: "Protected, or needs a separate check")
         }
         guard let group = row.group else { return nil }
         if keepers[group] == row.path {
-            return "你指定保留這一份"
+            return String(localized: "You chose to keep this one")
         }
         if !selected.contains(row.path),
            !members(group).contains(where: {
                $0.path != row.path && !selected.contains($0.path)
            }) {
-            return "每組至少保留一份可驗證的副本"
+            return String(localized: "Keep at least one verifiable copy in each group")
         }
         return nil
     }

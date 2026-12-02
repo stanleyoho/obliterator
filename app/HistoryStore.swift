@@ -8,7 +8,9 @@ struct TrashRecord: Codable, Identifiable {
 }
 
 struct HistoryStore {
-    static let writeFailureNote = "操作紀錄無法寫入。這次開啟 App 期間仍可在操作紀錄中還原。"
+    static var writeFailureNote: String {
+        String(localized: "History could not be written. While the app stays open you can still restore from History.")
+    }
 
     private let url: URL
     private let now: () -> Date
@@ -33,14 +35,14 @@ struct HistoryStore {
                     archiveName = try archiveCorruptFile()
                 } catch {
                     isWritable = false
-                    note = "操作紀錄檔無法另存。這次開啟 App 期間不會寫入紀錄檔，請在 Finder 的垃圾桶中確認。"
+                    note = String(localized: "The history file could not be set aside. History will not be written while the app stays open. Check the Trash in Finder.")
                 }
             }
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile && historyItemIsMissing() {
             // A new installation may not have a history file yet.
         } catch {
             isWritable = false
-            note = "操作紀錄檔無法讀取。這次開啟 App 期間不會寫入紀錄檔，請在 Finder 的垃圾桶中確認。"
+            note = String(localized: "The history file could not be read. History will not be written while the app stays open. Check the Trash in Finder.")
         }
 
         let existing = Set(records.map(\.receipt))
@@ -52,7 +54,8 @@ struct HistoryStore {
         }
 
         if let archiveName {
-            note = "已將無法解碼的操作紀錄另存為 \(archiveName)，並從備援回條重建 \(recovered.count) 筆紀錄。"
+            let rebuilt = recovered.count == 1 ? String(localized: "1 record") : String(localized: "\(recovered.count) records")
+            note = String(localized: "Saved the undecodable history as \(archiveName) and rebuilt \(rebuilt) from backup receipts.")
         }
         if isWritable, !recovered.isEmpty, let failure = save(records) {
             note = note.map { $0 + " " + failure } ?? failure
