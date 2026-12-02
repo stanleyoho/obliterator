@@ -34,15 +34,17 @@ enum EnginePrivacyTests {
     }
 
     /// Fake python: writes a marker file next to itself, answers with an empty result list.
-    static func fakePython(in root: URL, exitCode: Int32 = 0) throws -> (python: URL, marker: URL) {
+    static func fakePython(in root: URL, exitCode: Int32 = 0) throws -> (python: URL, marker: URL, stdinPath: URL) {
         let marker = root.appendingPathComponent("python-ran-\(UUID().uuidString)")
         let python = root.appendingPathComponent("fake-python-\(UUID().uuidString)")
+        let stdinPath = root.appendingPathComponent("stdin-path-\(UUID().uuidString)")
+        let record = "/usr/sbin/lsof -a -p $$ -d 0 -Fn | sed -n 's/^n//p' > '\(stdinPath.path)'"
         let script = exitCode == 0
-            ? "#!/bin/sh\ntouch '\(marker.path)'\necho '{\"results\":[]}'\n"
-            : "#!/bin/sh\ntouch '\(marker.path)'\necho boom >&2\nexit \(exitCode)\n"
+            ? "#!/bin/sh\ntouch '\(marker.path)'\n\(record)\necho '{\"results\":[]}'\n"
+            : "#!/bin/sh\ntouch '\(marker.path)'\n\(record)\necho boom >&2\nexit \(exitCode)\n"
         try script.write(to: python, atomically: true, encoding: .utf8)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
-        return (python, marker)
+        return (python, marker, stdinPath)
     }
 
     static func client(_ python: URL, history: URL) -> EngineClient {
@@ -143,20 +145,24 @@ enum EnginePrivacyTests {
 
     // MARK: (f) engine temp folder removed after success and failure
 
-    static func engineTempItems() throws -> Set<String> {
-        Set(try files.contentsOfDirectory(atPath: files.temporaryDirectory.path)
-            .filter { $0.hasPrefix("mac-file-cleaner-") })
+    /// The fake python records the path of its own stdin (input.json inside the engine's temp
+    /// folder); that folder must be gone after the call. Unaffected by other processes' temp files.
+    static func expectTempRemoved(_ stdinPath: URL, _ phase: String) throws {
+        let recorded = try String(contentsOf: stdinPath, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        precondition(recorded.contains("/mac-file-cleaner-") && recorded.hasSuffix("/input.json"),
+                     "unexpected stdin path after \(phase): \(recorded)")
+        let folder = URL(fileURLWithPath: recorded).deletingLastPathComponent().path
+        precondition(!files.fileExists(atPath: folder), "temp folder left after \(phase): \(folder)")
     }
 
     static func testEngineTempDirectoryRemoved() async throws {
         let root = try makeRoot()
         defer { try? files.removeItem(at: root) }
         let history = root.appendingPathComponent("MacFileCleaner/Receipts")
-        let before = try engineTempItems()
         let ok = try fakePython(in: root)
         _ = try await client(ok.python, history: history).restore(receipt)
-        let afterOk = try engineTempItems().subtracting(before)
-        precondition(afterOk.isEmpty, "temp left after success: \(afterOk)")
+        try expectTempRemoved(ok.stdinPath, "success")
         let bad = try fakePython(in: root, exitCode: 1)
         do {
             _ = try await client(bad.python, history: history).restore(receipt)
@@ -164,7 +170,6 @@ enum EnginePrivacyTests {
         } catch {
             precondition(error.localizedDescription.contains("boom"), "\(error.localizedDescription)")
         }
-        let afterBad = try engineTempItems().subtracting(before)
-        precondition(afterBad.isEmpty, "temp left after failure: \(afterBad)")
+        try expectTempRemoved(bad.stdinPath, "failure")
     }
 }
