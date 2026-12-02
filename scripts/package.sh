@@ -14,6 +14,8 @@ if [ -z "$build" ]; then
         release_error "CFBundleVersion requires a positive integer of up to 9 digits"
 fi
 
+# Build distributable permissions regardless of the caller's umask.
+umask 022
 mkdir -p dist
 rm -f -- dist/Obliterator-*.dmg dist/Obliterator-*.dmg.sha256
 ./build-app.sh --version "$version" --build "$build"
@@ -34,7 +36,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
 stage="$scratch/image"
 mkdir "$stage"
-cp -R "$app" "$stage/"
+ditto "$app" "$stage/Obliterator.app"
 ln -s /Applications "$stage/Applications"
 hdiutil create -volname Obliterator -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$scratch/$dmg"
 (

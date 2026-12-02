@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+case "${CHANGELOG_FILE:-}" in
+    '') changelog=CHANGELOG.md ;;
+    /*) changelog="$CHANGELOG_FILE" ;;
+    *) changelog="$PWD/$CHANGELOG_FILE" ;;
+esac
+
 cd -- "$(dirname -- "$0")/.."
 # shellcheck source=scripts/release-common.sh
 source scripts/release-common.sh
@@ -8,7 +14,6 @@ source scripts/release-common.sh
 version="${1#v}"
 valid_release_version "$version" || release_error "expected X.Y.Z or X.Y.Z-rc.N, got '$1'"
 
-changelog="${CHANGELOG_FILE:-CHANGELOG.md}"
 [ -f "$changelog" ] && [ -r "$changelog" ] ||
     release_error "cannot read CHANGELOG file: $changelog"
 

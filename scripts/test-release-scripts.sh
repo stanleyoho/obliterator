@@ -113,6 +113,14 @@ expect_rejection "release-notes RC rejects invalid heading" scripts/release-note
 printf '## [1.0.0] - 2026-12-31\n\n- This release.\n' > "$changelog"
 expect_notes "release-notes stable accepts dated heading" 1.0.0 '- This release.' stable
 expect_notes "release-notes RC accepts dated heading" 1.0.0-rc.1 '- This release.' rc
+release_notes="$PWD/scripts/release-notes.sh"
+cp "$changelog" "$scratch/CL.md"
+relative_notes_result=0
+if ! (cd "$scratch" && CHANGELOG_FILE=CL.md "$release_notes" v1.0.0) > "$stdout" 2> "$stderr" ||
+    ! grep -Fxq -- '- This release.' "$stdout"; then
+    relative_notes_result=1
+fi
+record "release-notes resolves relative CHANGELOG_FILE from caller directory" "$relative_notes_result"
 
 for version in 0.9.0 1.0.0.1 11.0.0; do
     printf '## [%s] - 2026-12-31\n\n- Different release.\n' "$version" > "$changelog"
@@ -141,6 +149,8 @@ done
 expect_meta v1.0.0-rc.1 3 1.0.0-rc.1 true false 9
 expect_meta v1.0.0 4 1.0.0 false true 10
 expect_meta v1.0.0 0099 1.0.0 false true 105
+expect_meta v1.0.0 999999993 1.0.0 false true 999999999
+expect_rejection "release-meta rejects ten-digit build" scripts/release-meta.sh v1.0.0 999999994
 for tag in 1.0.0 v1.0 v1.0.0-beta.1; do
     expect_rejection "release-meta invalid tag '$tag'" scripts/release-meta.sh "$tag" 4
 done

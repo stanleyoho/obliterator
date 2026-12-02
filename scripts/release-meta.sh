@@ -26,6 +26,8 @@ if [ "$carry" -ne 0 ]; then
     suffix="$carry$suffix"
 fi
 build="$digits$suffix"
+[[ "$build" =~ ^[1-9][0-9]{0,8}$ ]] ||
+    release_error "build number exceeds 9 digits after adding the run offset"
 
 prerelease=false
 make_latest=true
