@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import io
 import json
 import os
@@ -186,6 +187,80 @@ class CleanerTests(unittest.TestCase):
             cleaner.restore(receipt, trash)
         self.assertTrue(src.exists())
         self.assertFalse(target.exists())
+
+    def run_trash_command(self, target, trash, helper):
+        report = self.root / "report.json"
+        report.write_text(json.dumps(self.audit()), encoding="utf-8")
+        helper = "#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n" + helper
+        binary = self.root / "trash-helper"
+        binary.write_text(helper, encoding="utf-8")
+        binary.chmod(0o700)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(cleaner, "TRASH", trash), patch.object(cleaner, "confirm_move", return_value=True), \
+                patch.object(cleaner, "trash_helper", return_value=nullcontext(binary)), \
+                patch("sys.stdout", stdout), patch("sys.stderr", stderr):
+            code = cleaner.main(["trash", str(target), "--report", str(report), "--candidate"])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_warns_when_peer_disappears_after_move(self):
+        target, peer = self.write("file.zip"), self.write("peer.zip")
+        trash = self.root / "trash"
+        trash.mkdir()
+        moved = trash / target.name
+        code, stdout, stderr = self.run_trash_command(target, trash,
+            f"Path(sys.argv[1]).rename({str(moved)!r})\n"
+            f"Path({str(peer)!r}).unlink()\n"
+            f"sys.stdout.buffer.write(os.fsencode({str(moved)!r}))\n")
+        self.assertEqual(code, 3)
+        self.assertIn("還原命令", stdout)
+        self.assertIn("cleaner.py restore", stdout)
+        self.assertIn("保留副本", stderr)
+        self.assertEqual(moved.read_bytes(), b"duplicate")
+        self.assertFalse(peer.exists())
+
+    def test_cli_moved_without_receipt_is_not_reported_as_failure(self):
+        target = self.write("file.zip")
+        trash = self.root / "trash"
+        trash.mkdir()
+        moved = trash / target.name
+        code, stdout, stderr = self.run_trash_command(target, trash,
+            f"Path(sys.argv[1]).rename({str(moved)!r})\n")
+        self.assertEqual(code, 3)
+        self.assertEqual(stdout, "")
+        self.assertTrue(stderr.startswith("已移到垃圾桶，但沒有還原回條"))
+        self.assertIn("Finder", stderr)
+        self.assertNotIn("操作失敗", stderr)
+        self.assertEqual(moved.read_bytes(), b"duplicate")
+
+    def test_trash_lock_path_ignores_tmpdir(self):
+        darwin_temp = Path(os.fsdecode(subprocess.check_output(
+            ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"]).rstrip(b"\n")))
+        with patch.dict(os.environ, {"TMPDIR": str(self.root)}):
+            first = cleaner.trash_lock_path()
+        with patch.dict(os.environ, {"TMPDIR": "/tmp"}):
+            second = cleaner.trash_lock_path()
+        self.assertEqual(first, second)
+        self.assertEqual(first, darwin_temp / f"stanley-file-cleaner-{os.getuid()}.lock")
+        with patch.object(cleaner.LIBC, "confstr", return_value=0):
+            with self.assertRaisesRegex(ValueError, "無法安全鎖定清理操作"):
+                cleaner.trash_lock_path()
+
+    def test_symlinked_lock_file_is_refused(self):
+        lock = self.root / "lock"
+        existing = self.write("existing", b"original")
+        absent = self.root / "absent"
+        with patch.object(cleaner, "trash_lock_path", return_value=lock):
+            for target in (existing, absent):
+                with self.subTest(target=target):
+                    lock.symlink_to(target)
+                    try:
+                        with self.assertRaises((ValueError, OSError)):
+                            with cleaner.trash_lock():
+                                self.fail("entered a lock backed by a symlink")
+                    finally:
+                        lock.unlink()
+        self.assertEqual(existing.read_bytes(), b"original")
+        self.assertFalse(absent.exists())
 
     def test_cli_report_covers_multiple_roots_and_exports_json(self):
         self.write("one.txt")

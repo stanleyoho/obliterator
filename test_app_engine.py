@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app_engine
 import cleaner
@@ -41,6 +41,186 @@ class AppEngineTests(unittest.TestCase):
         path.rename(trashed)
         return {"original": str(path), "trash": str(trashed),
                 "identity": cleaner.current_identity(trashed)}
+
+    def install_trash_helper(self, *, before_move="", after_move=""):
+        helper = self.base / "trash-helper"
+        helper.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "target = Path(sys.argv[1])\n"
+            f"{before_move}\n"
+            f"moved = Path({str(self.destination)!r}) / target.name\n"
+            "target.rename(moved)\n"
+            f"{after_move}\n"
+            "sys.stdout.buffer.write(os.fsencode(moved))\n",
+            encoding="utf-8",
+        )
+        helper.chmod(0o700)
+        for module, name, value in (
+            (app_engine, "BUNDLE_HELPER", helper),
+            (cleaner, "TRASH", self.destination),
+        ):
+            patcher = patch.object(module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_missing_peer_after_helper_warns_with_restore_guidance(self):
+        target, peer = self.write("file.zip"), self.write("peer.zip")
+        self.install_trash_helper(after_move=f"Path({str(peer)!r}).unlink()")
+        result = self.move(self.audit(), target)[0]
+        self.assertEqual(result["status"], "moved")
+        self.assertEqual(set(result["receipt"]), {"original", "trash", "identity"})
+        self.assertIn("保留副本", result["message"])
+        self.assertIn("還原", result["message"])
+        self.assertFalse(peer.exists())
+        self.assertEqual((self.destination / target.name).read_bytes(), b"same content")
+
+    def test_unwritable_backup_still_reports_moved_with_receipt(self):
+        target = self.write("file.zip")
+        self.install_trash_helper()
+        history = self.base / "history"
+        history.mkdir(mode=0o500)
+        with patch.dict(os.environ, {"FILE_CLEANER_HISTORY_DIR": str(history)}):
+            result = self.move(self.audit(), target)[0]
+        self.assertEqual(result["status"], "moved")
+        self.assertIn("receipt", result)
+        self.assertIn("備援紀錄未儲存", result["message"])
+        self.assertEqual(list(history.iterdir()), [])
+        self.assertEqual((self.destination / target.name).read_bytes(), b"same content")
+
+    def test_batch_continues_after_one_item_fails(self):
+        paths = [self.write(f"{name}.zip", name.encode()) for name in ("z", "fail", "a")]
+        self.install_trash_helper(
+            before_move='if target.name == "fail.zip": sys.exit("測試垃圾桶元件拒絕此檔案")',
+        )
+        results = self.move(self.audit(), *paths)
+        self.assertEqual([result["path"] for result in results], list(map(str, paths)))
+        self.assertEqual([result["status"] for result in results], ["moved", "failed", "moved"])
+        self.assertEqual(paths[1].read_bytes(), b"fail")
+        self.assertEqual({item.name for item in self.destination.iterdir()}, {"z.zip", "a.zip"})
+
+    def test_restore_reports_missing_original_folder(self):
+        target = self.root / "gone" / "file.zip"
+        trashed = self.destination / target.name
+        trashed.write_bytes(b"saved")
+        receipt = {"original": str(target), "trash": str(trashed),
+                   "identity": cleaner.current_identity(trashed)}
+        with patch.object(cleaner, "TRASH", self.destination):
+            result = app_engine.restore_request({"receipt": receipt})["results"][0]
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("原資料夾已不存在", result["message"])
+        self.assertNotIn("Errno", result["message"])
+        self.assertEqual(trashed.read_bytes(), b"saved")
+        self.assertFalse(target.parent.exists())
+
+    def test_symlinked_ancestor_after_scan_is_refused(self):
+        target = self.write("folder/file.zip")
+        self.install_trash_helper()
+        audit = self.audit()
+        original_folder = target.parent.with_name("original-folder")
+        target.parent.rename(original_folder)
+        replacement = self.write("replacement/file.zip", b"replacement")
+        target.parent.symlink_to(replacement.parent, target_is_directory=True)
+        with patch.object(subprocess, "check_output") as helper_call:
+            result = self.move(audit, target)[0]
+        self.assertNotEqual(result["status"], "moved")
+        self.assertIn("符號連結", result["message"])
+        self.assertEqual((original_folder / target.name).read_bytes(), b"same content")
+        self.assertEqual(replacement.read_bytes(), b"replacement")
+        helper_call.assert_not_called()
+        self.assertEqual(list(self.destination.iterdir()), [])
+
+    def test_other_volume_file_is_refused(self):
+        target = self.write("file.zip")
+        self.install_trash_helper()
+        audit = self.audit()
+        other_home = Mock()
+        other_home.stat.return_value.st_dev = target.stat().st_dev + 1
+        with patch.object(cleaner, "HOME", other_home), patch.object(subprocess, "check_output") as helper_call:
+            result = self.move(audit, target)[0]
+        self.assertEqual(result["status"], "skipped")
+        self.assertIn("磁碟區", result["message"])
+        self.assertEqual(target.read_bytes(), b"same content")
+        helper_call.assert_not_called()
+
+    def test_move_and_restore_under_home_with_space_and_unicode(self):
+        home = self.base / "測試 家目錄"
+        home.mkdir()
+        self.root = home / "files"
+        self.destination = home / ".Trash"
+        self.destination.mkdir()
+        target = self.write("資料 副本.zip")
+        history = home / "操作 紀錄"
+        history.mkdir(mode=0o700)
+        self.install_trash_helper()
+        with patch.object(cleaner, "HOME", home), patch.dict(
+                os.environ, {"FILE_CLEANER_HISTORY_DIR": str(history)}):
+            moved = self.move(self.audit(), target)[0]
+            self.assertEqual(moved["status"], "moved")
+            self.assertFalse(target.exists())
+            self.assertEqual((self.destination / target.name).read_bytes(), b"same content")
+            self.assertEqual(len(list(history.iterdir())), 1)
+            restored = app_engine.restore_request({"receipt": moved["receipt"]})["results"][0]
+        self.assertEqual(restored["status"], "restored")
+        self.assertEqual(target.read_bytes(), b"same content")
+        self.assertEqual(list(self.destination.iterdir()), [])
+        self.assertEqual(list(history.iterdir()), [])
+
+    def test_unopenable_trash_is_refused_with_clear_message(self):
+        target = self.write("file.zip")
+        self.install_trash_helper()
+        missing = self.base / "missing-trash"
+        with patch.object(cleaner, "TRASH", missing), patch.object(subprocess, "check_output") as helper_call:
+            result = self.move(self.audit(), target)[0]
+        self.assertNotEqual(result["status"], "moved")
+        self.assertIn("垃圾桶", result["message"])
+        self.assertIn("無法開啟", result["message"])
+        self.assertNotIn("Errno", result["message"])
+        self.assertEqual(target.read_bytes(), b"same content")
+        self.assertFalse(missing.exists())
+        helper_call.assert_not_called()
+
+    def test_permission_denied_at_move_leaves_file_and_explains(self):
+        target = self.write("folder/file.zip")
+        self.install_trash_helper()
+        audit = self.audit()
+        mode = target.parent.stat().st_mode & 0o777
+        target.parent.chmod(0o000)
+        try:
+            with patch.object(subprocess, "check_output") as helper_call:
+                result = self.move(audit, target)[0]
+        finally:
+            target.parent.chmod(mode)
+        self.assertNotEqual(result["status"], "moved")
+        self.assertIn("權限", result["message"])
+        self.assertNotIn("Errno", result["message"])
+        self.assertEqual(target.read_bytes(), b"same content")
+        helper_call.assert_not_called()
+
+    def test_empty_move_request_returns_no_results(self):
+        with patch.object(cleaner, "move_to_trash") as mover:
+            self.assertEqual(app_engine.move_request({"paths": []}), {"results": []})
+        mover.assert_not_called()
+
+    def test_missing_bundle_helper_does_not_invoke_clang(self):
+        targets = [self.write("a.zip"), self.write("b.zip", b"other")]
+        audit = self.audit()
+        contents = self.base / "Obliterator.app" / "Contents"
+        engine = contents / "Resources" / "app_engine.py"
+        helper = contents / "MacOS" / "file-cleaner-trash"
+        with patch.object(app_engine, "__file__", str(engine)), \
+                patch.object(app_engine, "BUNDLE_HELPER", helper), \
+                patch.object(subprocess, "run", side_effect=OSError("unexpected subprocess")) as run, \
+                patch.object(subprocess, "check_output") as check_output:
+            results = self.move(audit, *targets)
+        self.assertEqual([result["status"] for result in results], ["failed", "failed"])
+        for call in run.call_args_list + check_output.call_args_list:
+            self.assertNotIn("clang", str(call.args))
+        for result in results:
+            self.assertIn("垃圾桶元件", result["message"])
+        check_output.assert_not_called()
+        self.assertEqual([target.read_bytes() for target in targets], [b"same content", b"other"])
 
     def test_scan_shows_group_and_ai_protection(self):
         a = self.write("a.zip")

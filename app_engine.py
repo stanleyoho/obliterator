@@ -17,7 +17,7 @@ import cleaner
 
 SNAPSHOT_VERSION = 1
 SNAPSHOT_TTL = 24 * 60 * 60
-BUNDLE_HELPER = Path(__file__).resolve().parent.parent / "MacOS" / "file-cleaner-trash"
+BUNDLE_HELPER = Path(__file__).absolute().parent.parent / "MacOS" / "file-cleaner-trash"
 CANDIDATE_CATEGORIES = {
     "large_files": ("large", "檔案至少有 250 MiB"),
     "old_installers": ("installer", "安裝檔已超過 90 天"),
@@ -178,12 +178,24 @@ def update_receipt_backup(receipt, *, remove=False):
                 pass
 
 
+def running_in_app_bundle():
+    resources = Path(__file__).absolute().parent
+    return (resources.name == "Resources" and resources.parent.name == "Contents"
+            and resources.parent.parent.suffix == ".app")
+
+
 def move_request(request):
     keys = request["paths"]
     if (not isinstance(keys, list)
             or any(not isinstance(path, str) or not Path(path).is_absolute() for path in keys)):
         raise ValueError("待清理清單包含無效的檔案路徑")
     keys = list(dict.fromkeys(keys))
+    if not keys:
+        return {"results": []}
+    helper_available = BUNDLE_HELPER.is_file()
+    if running_in_app_bundle() and (not helper_available or BUNDLE_HELPER.is_symlink()):
+        message = "找不到垃圾桶元件，請重新下載 Obliterator。"
+        return {"results": [outcome(path, "failed", message) for path in keys]}
     selected = set(keys)
     snapshot = request["snapshot"]
     if snapshot["version"] != SNAPSHOT_VERSION:
@@ -199,7 +211,7 @@ def move_request(request):
     protected = [Path(path) for path in audit["protected"]]
     groups = {path: group for group in audit["duplicates"] for path in group["paths"]}
     options = {"additional_candidates": set(snapshot["additional_candidates"])}
-    if BUNDLE_HELPER.is_file():
+    if helper_available:
         options["native_helper"] = BUNDLE_HELPER
 
     results = []
@@ -217,12 +229,14 @@ def move_request(request):
                 results.append(outcome(key, "skipped", "重複群組至少需保留一份"))
                 continue
             narrowed = {**audit, "duplicates": [{**group, "paths": [key, *remaining]}]}
+        warnings = []
         try:
-            receipt = cleaner.move_to_trash(target, narrowed, protected, True, **options)
+            receipt = cleaner.move_to_trash(target, narrowed, protected, True,
+                                            on_warning=warnings.append, **options)
         except cleaner.MovedWithoutReceipt as error:
             results.append(outcome(key, "moved", str(error)))
         except (ValueError, FileNotFoundError) as error:
-            results.append(outcome(key, "skipped", str(error)))
+            results.append(outcome(key, "skipped", cleaner.operation_error_message(error)))
         except subprocess.CalledProcessError as error:
             stderr = error.stderr
             if isinstance(stderr, bytes):
@@ -230,13 +244,17 @@ def move_request(request):
             detail = stderr.strip() if stderr else "macOS 未完成垃圾桶操作"
             results.append(outcome(key, "failed", detail))
         except OSError as error:
-            results.append(outcome(key, "failed", f"垃圾桶操作失敗 · {error}"))
+            detail = cleaner.operation_error_message(error, fallback="請確認檔案與垃圾桶可存取")
+            results.append(outcome(key, "failed", f"垃圾桶操作失敗。{detail}"))
         else:
             message = "已移到垃圾桶"
+            if warnings:
+                message += f"，但{warnings[0]}請在操作紀錄還原這個檔案。"
             try:
                 update_receipt_backup(receipt)
             except OSError as error:
-                message += f"。備援紀錄未儲存 · {error}"
+                detail = cleaner.operation_error_message(error, fallback="請確認備援資料夾可存取")
+                message += f"。備援紀錄未儲存 · {detail}"
             results.append(outcome(key, "moved", message, receipt))
     return {"results": results}
 
@@ -252,13 +270,15 @@ def restore_request(request):
     except FileExistsError:
         result = outcome(original, "failed", "原路徑已有檔案，已保留兩邊的檔案")
     except (OSError, ValueError) as error:
-        result = outcome(original, "failed", str(error))
+        detail = cleaner.operation_error_message(error, fallback="無法還原，請確認檔案與資料夾可存取")
+        result = outcome(original, "failed", detail)
     else:
         message = "已還原至原路徑"
         try:
             update_receipt_backup(receipt, remove=True)
         except OSError as error:
-            message += f"。備援紀錄未更新 · {error}"
+            detail = cleaner.operation_error_message(error, fallback="請確認備援資料夾可存取")
+            message += f"。備援紀錄未更新 · {detail}"
         result = outcome(original, "restored", message)
     return {"results": [result]}
 
