@@ -52,6 +52,7 @@ enum LineTests {
         testTopParser()
         testAdvisor()
         testFolders()
+        testErrorClassification()
         await testRestart()
         await testCancellation()
         let elapsed = Date().timeIntervalSince(started)
@@ -171,6 +172,15 @@ enum LineTests {
         chmod(denied.path, 0o000)
         precondition(LineFolders.measure(denied) == .denied)
 
+        // unreadable (not permission): root is a regular file (ENOTDIR)
+        let notFolder = root.appendingPathComponent("not-a-folder")
+        try! Data(count: 10).write(to: notFolder)
+        let notFolderStatus = LineFolders.measure(notFolder)
+        precondition(notFolderStatus == .unreadable, "got \(String(describing: notFolderStatus))")
+        let unreadableReport = FolderSizeReport(rows: [FolderSizeRow(path: notFolder.path, status: .unreadable)])
+        precondition(!unreadableReport.needsFullDiskAccess && !unreadableReport.hasDenied && unreadableReport.knownBytes == 0)
+        precondition(unreadableReport.totalText(format: { "\($0)B" }) == "大小未知（不完整）")
+
         // missing: not listed
         let missing = root.appendingPathComponent("missing")
         precondition(LineFolders.measure(missing) == nil)
@@ -189,6 +199,9 @@ enum LineTests {
         precondition(FolderSizeReport(rows: [completeRow, partialRow, deniedRow]).totalText(format: fmt) == "至少 12B（不完整）")
         let allDenied = FolderSizeReport(rows: [deniedRow, deniedRow]).totalText(format: fmt)
         precondition(allDenied == "無權限，大小未知（不完整）" && !allDenied.contains("0"), allDenied)
+
+        let mixed = FolderSizeReport(rows: [deniedRow, FolderSizeRow(path: "e", status: .unreadable)])
+        precondition(mixed.totalText(format: fmt) == "大小未知（不完整）" && mixed.needsFullDiskAccess)
 
         // discovery patterns
         let containers = root.appendingPathComponent("Containers")
@@ -237,6 +250,22 @@ enum LineTests {
         precondition(!listingOther.needsFullDiskAccess && !listingOther.isComplete)
         precondition(!FolderSizeReport(rows: [completeRow]).needsFullDiskAccess)
         print("folders ok")
+    }
+
+    // MARK: error classification (Cocoa codes count only in the Cocoa domain)
+
+    static func testErrorClassification() {
+        let other = "com.example.other"
+        precondition(!LineFolders.isMissing(NSError(domain: other, code: NSFileNoSuchFileError)))
+        precondition(!LineFolders.isMissing(NSError(domain: other, code: NSFileReadNoSuchFileError)))
+        precondition(LineFolders.isMissing(NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)))
+        precondition(!LineFolders.isPermission(NSError(domain: other, code: NSFileReadNoPermissionError)))
+        precondition(LineFolders.isPermission(NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError)))
+        precondition(LineFolders.isPermission(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))))
+        let underlying = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
+        precondition(LineFolders.isMissing(NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError,
+                                                   userInfo: [NSUnderlyingErrorKey: underlying])))
+        print("error classification ok")
     }
 
     static func testCancellation() async {

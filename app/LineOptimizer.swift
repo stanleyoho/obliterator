@@ -337,6 +337,9 @@ enum FolderSizeStatus: Equatable, Sendable {
     case incomplete(atLeast: Int64, unreadable: Int, permissionDenied: Int)
     /// The root itself could not be read (EPERM / EACCES). Size unknown, never 0.
     case denied
+    /// The root could not be read for a reason other than permission (I/O error, not a folder).
+    /// Size unknown, never 0, and not a Full Disk Access problem.
+    case unreadable
 }
 
 struct FolderSizeRow: Equatable, Identifiable, Sendable {
@@ -360,7 +363,7 @@ struct FolderSizeReport: Equatable, Sendable {
             switch row.status {
             case .complete(let bytes): total + bytes
             case .incomplete(let atLeast, _, _): total + atLeast
-            case .denied: total
+            case .denied, .unreadable: total
             }
         }
     }
@@ -368,9 +371,10 @@ struct FolderSizeReport: Equatable, Sendable {
     /// Text for the total row; never shows a number when nothing could be read.
     func totalText(format: (Int64) -> String) -> String {
         if isComplete { return format(knownBytes) }
-        if rows.allSatisfy({ $0.status == .denied }) {
-            if listingFailures.allSatisfy(\.permissionDenied) { return "無權限，大小未知（不完整）" }
-            return "大小未知（不完整）"
+        if rows.allSatisfy({ $0.status == .denied || $0.status == .unreadable }) {
+            let onlyPermission = !rows.contains { $0.status == .unreadable }
+                && listingFailures.allSatisfy(\.permissionDenied)
+            return onlyPermission ? "無權限，大小未知（不完整）" : "大小未知（不完整）"
         }
         return "至少 \(format(knownBytes))（不完整）"
     }
@@ -391,7 +395,7 @@ struct FolderSizeReport: Equatable, Sendable {
             switch row.status {
             case .denied: true
             case .incomplete(_, _, let denied): denied > 0
-            case .complete: false
+            case .complete, .unreadable: false
             }
         }
     }
@@ -465,7 +469,8 @@ enum LineFolders {
         do {
             _ = try manager.contentsOfDirectory(atPath: url.path)
         } catch {
-            return isMissing(error) ? nil : .denied // size unknown, never shown as 0
+            if isMissing(error) { return nil }
+            return isPermission(error) ? .denied : .unreadable // size unknown, never shown as 0
         }
         let counter = Counter()
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
@@ -474,7 +479,7 @@ enum LineFolders {
             errorHandler: { _, error in
                 counter.record(error)
                 return true
-            }) else { return .denied }
+            }) else { return .unreadable }
         var total: Int64 = 0
         for case let item as URL in enumerator {
             if Task.isCancelled { break }
@@ -509,12 +514,16 @@ enum LineFolders {
 
     static func isMissing(_ error: Error) -> Bool {
         let ns = error as NSError
-        return posixCode(error) == ENOENT || ns.code == NSFileNoSuchFileError || ns.code == NSFileReadNoSuchFileError
+        let cocoaMissing = ns.domain == NSCocoaErrorDomain
+            && (ns.code == NSFileNoSuchFileError || ns.code == NSFileReadNoSuchFileError)
+        return posixCode(error) == ENOENT || cocoaMissing
     }
 
     static func isPermission(_ error: Error) -> Bool {
         let code = posixCode(error)
-        return code == EPERM || code == EACCES || (error as NSError).code == NSFileReadNoPermissionError
+        let ns = error as NSError
+        return code == EPERM || code == EACCES
+            || (ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoPermissionError)
     }
 
     /// nil when the calculation was cancelled: a partial sum is never returned.

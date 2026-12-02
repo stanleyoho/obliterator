@@ -329,6 +329,7 @@ struct LineView: View {
         case .complete(let bytes): formatBytes(bytes)
         case .incomplete(let atLeast, let unreadable, _): "至少 \(formatBytes(atLeast))（不完整，\(unreadable) 個項目無法讀取）"
         case .denied: "無權限，大小未知"
+        case .unreadable: "無法讀取，大小未知"
         }
     }
 
