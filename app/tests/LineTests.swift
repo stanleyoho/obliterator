@@ -179,7 +179,7 @@ enum LineTests {
         precondition(notFolderStatus == .unreadable, "got \(String(describing: notFolderStatus))")
         let unreadableReport = FolderSizeReport(rows: [FolderSizeRow(path: notFolder.path, status: .unreadable)])
         precondition(!unreadableReport.needsFullDiskAccess && !unreadableReport.hasDenied && unreadableReport.knownBytes == 0)
-        precondition(unreadableReport.totalText(format: { "\($0)B" }) == "大小未知（不完整）")
+        precondition(unreadableReport.totalText(format: { "\($0)B" }) == "Size unknown (incomplete)")
 
         // missing: not listed
         let missing = root.appendingPathComponent("missing")
@@ -196,12 +196,12 @@ enum LineTests {
         let partialRow = FolderSizeRow(path: "b", status: .incomplete(atLeast: 7, unreadable: 1, permissionDenied: 1))
         let deniedRow = FolderSizeRow(path: "c", status: .denied)
         precondition(FolderSizeReport(rows: [completeRow, completeRow]).totalText(format: fmt) == "10B")
-        precondition(FolderSizeReport(rows: [completeRow, partialRow, deniedRow]).totalText(format: fmt) == "至少 12B（不完整）")
+        precondition(FolderSizeReport(rows: [completeRow, partialRow, deniedRow]).totalText(format: fmt) == "At least 12B (incomplete)")
         let allDenied = FolderSizeReport(rows: [deniedRow, deniedRow]).totalText(format: fmt)
-        precondition(allDenied == "無權限，大小未知（不完整）" && !allDenied.contains("0"), allDenied)
+        precondition(allDenied == "No permission; size unknown (incomplete)" && !allDenied.contains("0"), allDenied)
 
         let mixed = FolderSizeReport(rows: [deniedRow, FolderSizeRow(path: "e", status: .unreadable)])
-        precondition(mixed.totalText(format: fmt) == "大小未知（不完整）" && mixed.needsFullDiskAccess)
+        precondition(mixed.totalText(format: fmt) == "Size unknown (incomplete)" && mixed.needsFullDiskAccess)
 
         // discovery patterns
         let containers = root.appendingPathComponent("Containers")
@@ -235,7 +235,7 @@ enum LineTests {
         precondition(split.listingFailures.count == 1 && split.listingFailures[0].permissionDenied
                      && split.listingFailures[0].path.hasSuffix("LockedContainers"), "\(split.listingFailures)")
         precondition(!split.isComplete && split.needsFullDiskAccess)
-        precondition(split.totalText(format: fmt) == "至少 321B（不完整）")
+        precondition(split.totalText(format: fmt) == "At least 321B (incomplete)")
 
         // needsFullDiskAccess cases
         let deniedRoot = FolderSizeReport(rows: [deniedRow])

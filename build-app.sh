@@ -79,6 +79,7 @@ rm -rf -- "$stdlib"/{ensurepip,idlelib,tkinter,turtle.py,turtledemo,site-package
 "$interpreter" -I -B -m compileall -q -f -s "$stdlib" "$stdlib"
 
 cp "$project/app/Info.plist" "$bundle/Contents/Info.plist"
+cp -R "$project"/app/*.lproj "$resources/"
 /usr/libexec/PlistBuddy -c "Add :ObliteratorPythonPath string $python_path" "$bundle/Contents/Info.plist"
 cp "$project/THIRD-PARTY-NOTICES.md" "$resources/"
 cp "$project/cleaner.py" "$project/ai_audit.py" "$project/app_engine.py" "$resources/"

@@ -107,20 +107,20 @@ struct LineView: View {
             if model.health == nil && !model.isSampling { model.refresh() }
             if model.capacity == nil && !model.isCalculating { model.recalculateCapacity() }
         }
-        .alert("重新啟動 LINE？", isPresented: $model.showRestartConfirm) {
-            Button("取消", role: .cancel) {}
-            Button("重新啟動") { model.restart() }
+        .alert("Restart LINE?", isPresented: $model.showRestartConfirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Restart") { model.restart() }
         } message: {
-            Text("通話或傳送檔案中請勿重新啟動。LINE 會正常結束（等同 ⌘Q），不會強制結束；如果 LINE 正在等你回應，會停止重開。")
+            Text("Do not restart during a call or file transfer. LINE quits normally (same as ⌘Q), never by force. If LINE is waiting for your response, the restart stops.")
         }
     }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("LINE").font(.title.bold())
+            Text(verbatim: "LINE").font(.title.bold())
             Spacer()
             if model.isSampling { ProgressView().controlSize(.small) }
-            Button("重新整理", systemImage: "arrow.clockwise") { model.refresh() }
+            Button("Refresh", systemImage: "arrow.clockwise") { model.refresh() }
                 .disabled(model.isRestarting)
                 .accessibilityIdentifier("line-refresh")
         }
@@ -130,24 +130,24 @@ struct LineView: View {
 
     @ViewBuilder private var healthSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("健檢（唯讀）").font(.headline)
+            Text("Health Check (read-only)").font(.headline)
             if let health = model.health {
                 if let line = health.line {
-                    infoRow("LINE 執行時間", formatUptime(line.uptime))
-                    infoRow("LINE 記憶體", line.footprintBytes.map(formatMemory) ?? "無法讀取")
-                    infoRow("LINE 壓縮量", line.compressedBytes.map(formatMemory) ?? "無法讀取")
+                    infoRow("LINE uptime", formatUptime(line.uptime))
+                    infoRow("LINE memory", line.footprintBytes.map(formatMemory) ?? unavailable)
+                    infoRow("LINE compressed memory", line.compressedBytes.map(formatMemory) ?? unavailable)
                 } else {
-                    Label("LINE 未執行", systemImage: "moon.zzz").font(.callout.weight(.medium))
+                    Label("LINE is not running", systemImage: "moon.zzz").font(.callout.weight(.medium))
                     if model.lineAppURL != nil {
-                        Button("開啟 LINE") { model.openLine() }
+                        Button("Open LINE") { model.openLine() }
                             .disabled(model.isRestarting)
                     }
                 }
-                infoRow("實體記憶體", health.machine.physicalMemory.map { formatMemory(Int64(clamping: $0)) } ?? "無法讀取")
-                infoRow("Swap 已用", health.machine.swapUsed.map { formatMemory(Int64(clamping: $0)) } ?? "無法讀取")
-                infoRow("記憶體壓力", health.machine.pressureLevel.map(LineAdvisor.pressureName) ?? "無法讀取")
-                infoRow("家目錄磁碟剩餘", health.machine.diskAvailable.map(formatBytes) ?? "無法讀取")
-                Text("取樣時間 \(health.takenAt.formatted(date: .omitted, time: .standard))")
+                infoRow("Physical memory", health.machine.physicalMemory.map { formatMemory(Int64(clamping: $0)) } ?? unavailable)
+                infoRow("Swap used", health.machine.swapUsed.map { formatMemory(Int64(clamping: $0)) } ?? unavailable)
+                infoRow("Memory pressure", health.machine.pressureLevel.map(LineAdvisor.pressureName) ?? unavailable)
+                infoRow("Home disk free", health.machine.diskAvailable.map(formatBytes) ?? unavailable)
+                Text("Sampled at \(health.takenAt.formatted(date: .omitted, time: .standard))")
                     .font(.caption).foregroundStyle(.secondary)
                 if let advice = health.advice {
                     adviceView(advice, compressedUnreadable: health.line?.compressedBytes == nil)
@@ -155,7 +155,7 @@ struct LineView: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("取樣中").foregroundStyle(.secondary)
+                    Text("Sampling").foregroundStyle(.secondary)
                 }
             }
         }
@@ -165,16 +165,16 @@ struct LineView: View {
     private func adviceView(_ advice: RestartAdvice, compressedUnreadable: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if advice.recommended {
-                Label("建議重新啟動 LINE", systemImage: "exclamationmark.triangle.fill")
+                Label("Restarting LINE is recommended", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                ForEach(advice.reasons, id: \.self) { Text("• \($0)").font(.callout) }
+                ForEach(advice.reasons, id: \.self) { Text(verbatim: "• \($0)").font(.callout) }
             } else {
-                Label("目前未達建議重開的門檻", systemImage: "checkmark.circle").font(.callout)
+                Label("Below the restart-recommendation thresholds", systemImage: "checkmark.circle").font(.callout)
             }
             if compressedUnreadable {
-                Text("壓縮量無法讀取，只用記憶體壓力判斷。").font(.caption).foregroundStyle(.secondary)
+                Text("Compressed memory could not be read, so only memory pressure was used.").font(.caption).foregroundStyle(.secondary)
             }
-            Text("門檻依據：研究報告的待驗證假說，尚未證實重開能改善卡頓。")
+            Text("Thresholds come from an unverified hypothesis in the research report. It is not confirmed that restarting reduces lag.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -183,18 +183,18 @@ struct LineView: View {
 
     private var restartSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("重新啟動 LINE").font(.headline)
-            Text("LINE 會正常結束（等同 ⌘Q），不會強制結束。通話或傳送檔案中請勿重新啟動。")
+            Text("Restart LINE").font(.headline)
+            Text("LINE quits normally (same as ⌘Q), never by force. Do not restart during a call or file transfer.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 10) {
-                Button("重新啟動 LINE", systemImage: "arrow.triangle.2.circlepath") {
+                Button("Restart LINE", systemImage: "arrow.triangle.2.circlepath") {
                     model.showRestartConfirm = true
                 }
                 .disabled(model.isRestarting || model.health?.line == nil)
                 .accessibilityIdentifier("line-restart")
                 if model.isRestarting {
                     ProgressView().controlSize(.small)
-                    Text("重新啟動中，最多等待 20 秒…").font(.callout).foregroundStyle(.secondary)
+                    Text("Restarting, waiting up to 20 seconds…").font(.callout).foregroundStyle(.secondary)
                 }
             }
             if let result = model.restartResult { restartResultView(result) }
@@ -205,36 +205,36 @@ struct LineView: View {
     @ViewBuilder private func restartResultView(_ result: LineRestartResult) -> some View {
         switch result {
         case .notRunning:
-            Text("LINE 未執行。").font(.callout)
+            Text("LINE is not running.").font(.callout)
         case .appNotFound:
-            Text("找不到 LINE 的 App 位置，沒有結束 LINE。").font(.callout)
+            Text("Could not find LINE's app location, so LINE was not quit.").font(.callout)
         case .notTerminated:
-            Label("LINE 沒有結束，可能正在等你回應（例如確認框）。請切到 LINE 查看。", systemImage: "exclamationmark.circle")
+            Label("LINE did not quit. It may be waiting for your response (for example a confirmation box). Switch to LINE to check.", systemImage: "exclamationmark.circle")
                 .font(.callout).foregroundStyle(.orange)
         case .openFailed:
-            Label("LINE 已結束，但重新開啟失敗。請手動開啟 LINE。", systemImage: "exclamationmark.circle")
+            Label("LINE quit, but reopening failed. Please open LINE manually.", systemImage: "exclamationmark.circle")
                 .font(.callout).foregroundStyle(.orange)
         case .notReady:
-            Label("LINE 尚未啟動完成，請稍後按重新整理", systemImage: "hourglass")
+            Label("LINE has not finished starting. Press Refresh in a moment.", systemImage: "hourglass")
                 .font(.callout).foregroundStyle(.orange)
         case .restarted(let before, let after):
             VStack(alignment: .leading, spacing: 6) {
-                Label("已重新啟動 LINE", systemImage: "checkmark.circle.fill").font(.callout.weight(.medium))
+                Label("LINE restarted", systemImage: "checkmark.circle.fill").font(.callout.weight(.medium))
                 Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 4) {
                     GridRow {
-                        Text("").frame(width: 1)
-                        Text("重開前").font(.caption).foregroundStyle(.secondary)
-                        Text("重開後").font(.caption).foregroundStyle(.secondary)
+                        Color.clear.frame(width: 1, height: 1)
+                        Text("Before restart").font(.caption).foregroundStyle(.secondary)
+                        Text("After restart").font(.caption).foregroundStyle(.secondary)
                     }
                     GridRow {
-                        Text("記憶體")
-                        Text(before.footprintBytes.map(formatMemory) ?? "無法讀取")
-                        Text(after.footprintBytes.map(formatMemory) ?? "無法讀取")
+                        Text("Memory")
+                        Text(before.footprintBytes.map(formatMemory) ?? unavailable)
+                        Text(after.footprintBytes.map(formatMemory) ?? unavailable)
                     }
                     GridRow {
-                        Text("壓縮量")
-                        Text(before.compressedBytes.map(formatMemory) ?? "無法讀取")
-                        Text(after.compressedBytes.map(formatMemory) ?? "無法讀取")
+                        Text("Compressed")
+                        Text(before.compressedBytes.map(formatMemory) ?? unavailable)
+                        Text(after.compressedBytes.map(formatMemory) ?? unavailable)
                     }
                 }
                 .font(.callout.monospacedDigit())
@@ -246,23 +246,24 @@ struct LineView: View {
 
     private var cacheGuideSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("清除 LINE 快取（請在 LINE 內操作）").font(.headline)
-            Text("Obliterator 不會動 LINE 的任何檔案，以下只是操作說明。")
+            Text("Clear the LINE cache (do it inside LINE)").font(.headline)
+            Text("Obliterator never touches LINE's files. The steps below are instructions only.")
                 .font(.callout).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
-                Text("1. 先另存仍打得開、需要保留的照片、影片、檔案。").font(.callout)
-                Text("LINE 官方說明：「You will not be able to view data such as photos or videos after their storage period has passed.」")
+                Text("1. First save any photos, videos and files you still need and can still open.").font(.callout)
+                Text("LINE's official guide: “You will not be able to view data such as photos or videos after their storage period has passed.”")
                     .font(.callout).foregroundStyle(.secondary)
-                Link("https://help.line.me/line/?contentId=20005079&lang=en",
-                     destination: URL(string: "https://help.line.me/line/?contentId=20005079&lang=en")!)
+                Link(destination: URL(string: "https://help.line.me/line/?contentId=20005079&lang=en")!) {
+                    Text(verbatim: "https://help.line.me/line/?contentId=20005079&lang=en")
+                }
                     .font(.callout)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("2. 在 LINE 開啟「設定 → 資料 → 快取資料 → 刪除」。").font(.callout)
-                Text("這是官方 PC／Mac 路徑；實際按鈕名稱以你的 LINE 畫面為準。官方說明：清快取不會刪除聊天記錄。")
+                Text("2. In LINE open Settings → Data → Cache Data → Delete.").font(.callout)
+                Text("This is the official PC/Mac path. Button names follow what your LINE shows. LINE says clearing the cache does not delete chat history.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Label("不要按同一頁的「聊天記錄 → 刪除」。官方說明刪除後無法復原。", systemImage: "exclamationmark.octagon.fill")
+            Label("Do not press Chat History → Delete on the same page. LINE says deleting it cannot be undone.", systemImage: "exclamationmark.octagon.fill")
                 .font(.callout.weight(.bold))
                 .foregroundStyle(.red)
                 .padding(10)
@@ -277,15 +278,15 @@ struct LineView: View {
     private var capacitySection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("LINE 資料夾容量（唯讀）").font(.headline)
+                Text("LINE Folder Sizes (read-only)").font(.headline)
                 Spacer()
                 if model.isCalculating { ProgressView().controlSize(.small) }
-                Button("重新計算", systemImage: "arrow.clockwise") { model.recalculateCapacity() }
+                Button("Recalculate", systemImage: "arrow.clockwise") { model.recalculateCapacity() }
                     .accessibilityIdentifier("line-recalculate")
             }
             if let report = model.capacity {
                 if report.rows.isEmpty && report.listingFailures.isEmpty {
-                    Text("找不到 LINE 的資料夾。").font(.callout).foregroundStyle(.secondary)
+                    Text("No LINE folders found.").font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(report.rows) { row in
                     VStack(alignment: .leading, spacing: 2) {
@@ -297,20 +298,22 @@ struct LineView: View {
                 if !report.rows.isEmpty || !report.listingFailures.isEmpty {
                     Divider()
                     HStack {
-                        Text("合計").font(.callout.weight(.semibold))
+                        Text("Total").font(.callout.weight(.semibold))
                         Spacer()
                         Text(report.totalText(format: formatBytes))
                             .font(.callout.monospacedDigit().weight(.semibold))
                     }
                 }
                 ForEach(report.listingFailures, id: \.path) { failure in
-                    Label("無法列出 \(failure.path)\(failure.permissionDenied ? "（無權限）" : "")，可能漏掉其中的 LINE 資料夾（不完整）",
+                    Label(failure.permissionDenied
+                          ? String(localized: "Cannot list \(failure.path) (no permission). LINE folders inside may be missing (incomplete).")
+                          : String(localized: "Cannot list \(failure.path). LINE folders inside may be missing (incomplete)."),
                           systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange)
                 }
                 if report.needsFullDiskAccess { permissionNote }
             } else if model.isCalculating {
-                Text("計算中").foregroundStyle(.secondary)
+                Text("Calculating").foregroundStyle(.secondary)
             }
         }
         .sectionStyle()
@@ -318,24 +321,27 @@ struct LineView: View {
 
     private var permissionNote: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("有資料夾沒有讀取權限，所以大小未知。要計算容量，需要在系統設定的「完全取用磁碟」允許 Obliterator。授權後要重開 Obliterator；重新打包 Obliterator 後可能要重新授權（ad-hoc 簽章，未驗證）。")
+            Text("Some folders cannot be read, so their size is unknown. To calculate sizes, allow Obliterator under Full Disk Access in System Settings. Reopen Obliterator after granting it; after Obliterator is repackaged you may need to grant it again (ad-hoc signature, unverified).")
                 .font(.callout).foregroundStyle(.secondary)
-            Button("開啟完全取用磁碟設定") { model.openFullDiskAccessSettings() }
+            Button("Open Full Disk Access Settings") { model.openFullDiskAccessSettings() }
         }
     }
 
     private func statusText(_ status: FolderSizeStatus) -> String {
         switch status {
         case .complete(let bytes): formatBytes(bytes)
-        case .incomplete(let atLeast, let unreadable, _): "至少 \(formatBytes(atLeast))（不完整，\(unreadable) 個項目無法讀取）"
-        case .denied: "無權限，大小未知"
-        case .unreadable: "無法讀取，大小未知"
+        case .incomplete(let atLeast, let unreadable, _):
+            String(localized: "At least \(formatBytes(atLeast)) (incomplete, \(unreadable) unreadable)")
+        case .denied: String(localized: "No permission; size unknown")
+        case .unreadable: String(localized: "Unreadable; size unknown")
         }
     }
 
     // MARK: helpers
 
-    private func infoRow(_ label: String, _ value: String) -> some View {
+    private var unavailable: String { String(localized: "Unavailable") }
+
+    private func infoRow(_ label: LocalizedStringKey, _ value: String) -> some View {
         HStack {
             Text(label).foregroundStyle(.secondary)
             Spacer()
@@ -355,7 +361,13 @@ struct LineView: View {
 
     private func formatUptime(_ seconds: TimeInterval) -> String {
         let hours = Int(seconds / 3600)
-        return hours >= 24 ? "\(hours / 24) 天 \(hours % 24) 小時" : "\(hours) 小時 \(Int(seconds / 60) % 60) 分"
+        if hours >= 24 {
+            let days = hours / 24
+            let rest = hours % 24
+            return String(localized: "\(days) d \(rest) h")
+        }
+        let minutes = Int(seconds / 60) % 60
+        return String(localized: "\(hours) h \(minutes) min")
     }
 }
 

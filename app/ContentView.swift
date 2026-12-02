@@ -28,9 +28,9 @@ struct ContentView: View {
         .frame(minWidth: 950, minHeight: 580)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("選擇資料夾…", systemImage: "folder", action: model.chooseFolders)
+                Button("Choose Folders…", systemImage: "folder", action: model.chooseFolders)
                     .disabled(model.job != nil)
-                Button("掃描", systemImage: "arrow.clockwise") { model.requestScan(model.roots) }
+                Button("Scan", systemImage: "arrow.clockwise") { model.requestScan(model.roots) }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(model.job != nil || model.roots.isEmpty)
             }
@@ -58,11 +58,11 @@ struct ContentView: View {
             for category in row.categories { counts[category, default: 0] += 1 }
         }
         return List(selection: $model.category) {
-            Section("檔案檢視") {
+            Section("File Views") {
                 ForEach(FileCategory.auditCases) { item in
                     let count = item == .all ? model.selection.rows.count : counts[item.rawValue, default: 0]
                     HStack(spacing: 7) {
-                        Label(item.title, systemImage: item.icon)
+                        Label(item.sidebarTitle, systemImage: item.icon)
                         Spacer(minLength: 5)
                         if model.snapshot != nil {
                             Text(count.formatted())
@@ -74,22 +74,22 @@ struct ContentView: View {
                     .accessibilityIdentifier("category-" + item.rawValue)
                 }
             }
-            Section("清理") {
+            Section("Cleanup") {
                 Label(FileCategory.history.title, systemImage: FileCategory.history.icon)
                     .tag(FileCategory.history)
                     .accessibilityIdentifier("category-history")
             }
-            Section("App 優化") {
+            Section("App Optimization") {
                 Label(FileCategory.line.title, systemImage: FileCategory.line.icon)
                     .tag(FileCategory.line)
                     .accessibilityIdentifier("category-line")
             }
         }
         .listStyle(.sidebar)
-        .navigationTitle("檔案整理")
+        .navigationTitle("File Cleanup")
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("掃描範圍")
+                Text("Scan Scope")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(model.rootDisplay)
@@ -115,10 +115,10 @@ struct ContentView: View {
             }
             if !model.warnings.isEmpty {
                 HStack(alignment: .center, spacing: 9) {
-                    Label("掃描有 \(model.warnings.count) 項提示", systemImage: "exclamationmark.triangle")
+                    Label(noticeCount(model.warnings.count), systemImage: "exclamationmark.triangle")
                         .font(.callout.weight(.medium))
                     Spacer()
-                    Menu("查看提示") {
+                    Menu("View Notices") {
                         ForEach(Array(model.warnings.enumerated()), id: \.offset) { _, warning in
                             Text(warning)
                         }
@@ -134,18 +134,18 @@ struct ContentView: View {
             if model.snapshot == nil && model.job == .scan {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.large)
-                    Text("正在掃描檔案").font(.headline)
+                    Text("Scanning files").font(.headline)
                     Text(model.rootDisplay).font(.callout).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.snapshot == nil {
                 ContentUnavailableView {
-                    Label("開始掃描資料夾", systemImage: "folder.badge.magnifyingglass")
+                    Label("Start Scanning a Folder", systemImage: "folder.badge.magnifyingglass")
                 } description: {
-                    Text("掃描會讀取檔案資訊，完成後可查看類別並逐項勾選。")
+                    Text("Scanning reads file information. When it finishes, browse the categories and tick items one by one.")
                 } actions: {
-                    Button("開始掃描") { model.requestScan(model.roots) }
+                    Button("Start Scan") { model.requestScan(model.roots) }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("start-scan")
                 }
@@ -171,7 +171,7 @@ struct ContentView: View {
                     ProgressView().controlSize(.small)
                     Text(job.title).font(.callout).foregroundStyle(.secondary)
                 } else if model.snapshot != nil {
-                    Text("\(visibleCount.formatted()) 個項目")
+                    Text(itemCount(visibleCount))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("visible-count")
@@ -181,7 +181,7 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("搜尋檔名或路徑", text: $model.search)
+                        TextField("Search file name or path", text: $model.search)
                             .textFieldStyle(.plain)
                             .accessibilityIdentifier("file-search")
                         if !model.search.isEmpty {
@@ -189,37 +189,37 @@ struct ContentView: View {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("清除搜尋")
+                            .accessibilityLabel("Clear search")
                         }
                     }
                     .padding(.vertical, 7)
                     .padding(.horizontal, 9)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
                     Menu {
-                        Picker("大小", selection: $model.size) {
+                        Picker("Size", selection: $model.size) {
                             ForEach(SizeFilter.allCases) { Text($0.title).tag($0) }
                         }
-                        Picker("修改時間", selection: $model.recency) {
+                        Picker("Modified", selection: $model.recency) {
                             ForEach(DateFilter.allCases) { Text($0.title).tag($0) }
                         }
                         if model.size != .all || model.recency != .all {
                             Divider()
-                            Button("清除篩選") {
+                            Button("Clear Filters") {
                                 model.size = .all
                                 model.recency = .all
                             }
                         }
                     } label: {
-                        Label("篩選", systemImage: (model.size == .all && model.recency == .all)
+                        Label("Filter", systemImage: (model.size == .all && model.recency == .all)
                               ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     }
                     .fixedSize()
                     Menu {
-                        Picker("排序", selection: $model.sort) {
+                        Picker("Sort", selection: $model.sort) {
                             ForEach(FileSort.allCases) { Text($0.title).tag($0) }
                         }
                     } label: {
-                        Label("排序", systemImage: "arrow.up.arrow.down")
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
                     }
                     .fixedSize()
                 }
@@ -233,9 +233,9 @@ struct ContentView: View {
         Group {
             if rows.isEmpty {
                 ContentUnavailableView {
-                    Label("沒有符合條件的檔案", systemImage: "magnifyingglass")
+                    Label("No matching files", systemImage: "magnifyingglass")
                 } description: {
-                    Text("可以切換分類、清除搜尋或重新掃描。已勾選的項目仍保留。")
+                    Text("Switch category, clear the search or rescan. Ticked items stay ticked.")
                 }
             } else {
                 List {
@@ -255,10 +255,10 @@ struct ContentView: View {
                             } label: {
                                 let allMembers = model.selection.members(bucket.id)
                                 HStack {
-                                    Text("\(allMembers.count) 份相同檔案")
+                                    Text(identicalCount(allMembers.count))
                                         .font(.callout.weight(.semibold))
                                     Spacer(minLength: 8)
-                                    Text("\(formatBytes(bucket.rows.first?.bytes ?? 0))／份")
+                                    Text("\(formatBytes(bucket.rows.first?.bytes ?? 0)) per copy")
                                         .foregroundStyle(.secondary)
                                 }
                                 .padding(.vertical, 3)
@@ -283,13 +283,13 @@ struct ContentView: View {
                 get: { model.selection.selected.contains(row.path) },
                 set: { value in _ = model.selection.setSelected(row.path, to: value) }
             )) {
-                Text("選取 \(fileName(row.path))")
+                Text("Select \(fileName(row.path))")
             }
             .labelsHidden()
             .toggleStyle(.checkbox)
             .disabled(model.job != nil || blocked != nil)
             .accessibilityIdentifier("pick-" + fileName(row.path))
-            .help(blocked ?? "加入待清理清單")
+            .help(blocked ?? String(localized: "Add to cleanup list"))
 
             Button {
                 model.focusPath = row.path
@@ -341,27 +341,27 @@ struct ContentView: View {
                                 .textSelection(.enabled)
                         }
                         Divider()
-                        infoField("完整路徑", row.path)
-                        infoField("檔案大小", formatBytes(row.bytes))
-                        infoField("修改時間", Date(timeIntervalSince1970: row.modified)
+                        infoField("Full Path", row.path)
+                        infoField("File Size", formatBytes(row.bytes))
+                        infoField("Modified", Date(timeIntervalSince1970: row.modified)
                             .formatted(date: .abbreviated, time: .shortened))
-                        infoField("列入原因", row.reason)
+                        infoField("Reason Listed", row.reason)
                         if let block = model.selection.blockReason(for: row) {
                             Label(block, systemImage: "lock")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
-                        Button("在 Finder 中顯示", systemImage: "arrow.up.forward.app") {
+                        Button("Show in Finder", systemImage: "arrow.up.forward.app") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: row.path)])
                         }
                         if let group = row.group, row.selectable {
                             if model.selection.keepers[group] == row.path {
-                                Button("取消指定保留", systemImage: "pin.slash") {
+                                Button("Stop Keeping This One", systemImage: "pin.slash") {
                                     model.selection.keep(nil, in: group)
                                 }
                                 .disabled(model.job != nil)
                             } else {
-                                Button("保留這一份", systemImage: "pin") {
+                                Button("Keep This One", systemImage: "pin") {
                                     model.selection.keep(row.path)
                                 }
                                 .disabled(model.job != nil)
@@ -379,7 +379,7 @@ struct ContentView: View {
                         .font(.title2)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text("選取檔案以查看詳細資訊")
+                    Text("Select a file to see details")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -389,7 +389,7 @@ struct ContentView: View {
         .background(.quaternary.opacity(0.18))
     }
 
-    private func infoField(_ label: String, _ value: String) -> some View {
+    private func infoField(_ label: LocalizedStringKey, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(value).font(.callout).textSelection(.enabled)
@@ -401,21 +401,21 @@ struct ContentView: View {
     private var pendingBar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(model.selection.selected.count.formatted()) 個已勾選")
+                Text("\(model.selection.selected.count.formatted()) selected")
                     .font(.callout.weight(.semibold).monospacedDigit())
                     .accessibilityIdentifier("pending-count")
                 if !model.selection.selected.isEmpty {
-                    Text("檔案大小共 \(formatBytes(model.selection.pendingBytes))")
+                    Text("Total file size \(formatBytes(model.selection.pendingBytes))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer()
             if !model.selection.selected.isEmpty {
-                Button("取消全部勾選") { model.selection.clear() }
+                Button("Deselect All") { model.selection.clear() }
                     .disabled(model.job != nil)
             }
-            Button("檢視待清理項目", systemImage: "tray") {
+            Button("Review Cleanup List", systemImage: "tray") {
                 model.dialog = .move(model.selection.pendingRows)
             }
             .buttonStyle(.borderedProminent)
@@ -430,7 +430,7 @@ struct ContentView: View {
     private var historyPane: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("操作紀錄").font(.title.bold())
+                Text("History").font(.title.bold())
                 Spacer()
                 if model.job == .restore {
                     ProgressView().controlSize(.small)
@@ -443,8 +443,8 @@ struct ContentView: View {
                 Divider()
             }
             if model.history.isEmpty {
-                ContentUnavailableView("暫無清理紀錄", systemImage: "clock.arrow.circlepath",
-                                       description: Text("移到垃圾桶的項目會在這裡提供個別還原。"))
+                ContentUnavailableView("No cleanup history", systemImage: "clock.arrow.circlepath",
+                                       description: Text("Items moved to the Trash can be restored one by one here."))
             } else {
                 List(model.history) { record in
                     HStack(alignment: .center, spacing: 12) {
@@ -462,14 +462,14 @@ struct ContentView: View {
                         }
                         Spacer()
                         if let restored = record.restoredAt {
-                            Text("已還原 \(restored.formatted(date: .abbreviated, time: .shortened))")
+                            Text("Restored \(restored.formatted(date: .abbreviated, time: .shortened))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
                             Text(record.movedAt.formatted(date: .abbreviated, time: .shortened))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Button("還原", systemImage: "arrow.uturn.backward") {
+                            Button("Restore", systemImage: "arrow.uturn.backward") {
                                 model.restore(record)
                             }
                             .disabled(model.job != nil)
@@ -489,7 +489,7 @@ struct ContentView: View {
             Spacer()
             Button { model.note = nil } label: { Image(systemName: "xmark") }
                 .buttonStyle(.plain)
-                .accessibilityLabel("關閉提示")
+                .accessibilityLabel("Dismiss notice")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -499,10 +499,10 @@ struct ContentView: View {
     private func moveSheet(_ rows: [AuditRow]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
-                Text("確認移到垃圾桶").font(.title2.bold())
-                Text("共 \(rows.count) 個項目，檔案大小 \(formatBytes(rows.reduce(0) { $0 + $1.bytes }))。")
+                Text("Confirm Move to Trash").font(.title2.bold())
+                Text("\(itemCount(rows.count)), total file size \(formatBytes(rows.reduce(0) { $0 + $1.bytes })).")
                     .font(.callout)
-                Text("移動前會再核對檔案。完成後可在操作紀錄個別還原。")
+                Text("Files are checked again before moving. Afterwards you can restore each one from History.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -524,9 +524,9 @@ struct ContentView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("返回") { model.dialog = nil }
+                Button("Back") { model.dialog = nil }
                     .keyboardShortcut(.cancelAction)
-                Button("移到垃圾桶", role: .destructive) {
+                Button("Move to Trash", role: .destructive) {
                     model.dialog = nil
                     model.move(rows)
                 }
@@ -539,15 +539,15 @@ struct ContentView: View {
 
     private func replaceScanSheet(_ roots: [String]) -> some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text("要重新掃描嗎？").font(.title2.bold())
-            Text("重新掃描會清除這次勾選的 \(model.selection.selected.count) 個項目。")
+            Text("Rescan?").font(.title2.bold())
+            Text("Rescanning will clear the \(itemCount(model.selection.selected.count)) you ticked.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("保留目前選取") { model.dialog = nil }
+                Button("Keep Current Selection") { model.dialog = nil }
                     .keyboardShortcut(.cancelAction)
-                Button("重新掃描") {
+                Button("Rescan") {
                     model.dialog = nil
                     model.runScan(roots)
                 }
@@ -560,8 +560,8 @@ struct ContentView: View {
     private func resultsSheet(_ title: String, _ results: [ActionResult]) -> some View {
         let summary = results.reduce(into: [String: Int]()) { $0[$1.status, default: 0] += 1 }
         let detail = ["moved", "restored", "skipped", "failed"].compactMap { state in
-            summary[state].map { "\(statusTitle(state)) \($0) 項" }
-        }.joined(separator: "　")
+            summary[state].map { count in String(localized: "\(statusTitle(state)): \(count)") }
+        }.joined(separator: "   ")
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 Text(title).font(.title2.bold())
@@ -591,12 +591,12 @@ struct ContentView: View {
             HStack {
                 Spacer()
                 if summary["moved"] != nil {
-                    Button("查看操作紀錄") {
+                    Button("View History") {
                         model.category = .history
                         model.dialog = nil
                     }
                 }
-                Button("完成") { model.dialog = nil }
+                Button("Done") { model.dialog = nil }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(14)
@@ -648,15 +648,15 @@ private final class ContentModel: ObservableObject {
     var rootDisplay: String {
         if roots.count == 1, roots[0] == FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Downloads").path {
-            return "下載項目"
+            return String(localized: "Downloads")
         }
-        return roots.map { fileName($0) }.joined(separator: "、")
+        return roots.map { fileName($0) }.joined(separator: String(localized: ", "))
     }
 
     func chooseFolders() {
         let panel = NSOpenPanel()
-        panel.title = "選擇掃描資料夾"
-        panel.prompt = "掃描"
+        panel.title = String(localized: "Choose Folders to Scan")
+        panel.prompt = String(localized: "Scan")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
@@ -729,13 +729,13 @@ private final class ContentModel: ObservableObject {
                     return TrashRecord(receipt: receipt, movedAt: now)
                 }
                 if successes.count != newRecords.count {
-                    note = "有項目缺少還原紀錄，請在 Finder 的垃圾桶中確認。"
+                    note = String(localized: "Some items have no restore record. Check the Trash in Finder.")
                 }
                 if !newRecords.isEmpty {
                     history.insert(contentsOf: newRecords, at: 0)
                     saveHistory()
                 }
-                dialog = .results("清理結果", results)
+                dialog = .results(String(localized: "Cleanup Results"), results)
             } catch {
                 note = error.localizedDescription
             }
@@ -755,7 +755,7 @@ private final class ContentModel: ObservableObject {
                     history[index].restoredAt = Date()
                     saveHistory()
                 }
-                dialog = .results("還原結果", results)
+                dialog = .results(String(localized: "Restore Results"), results)
             } catch {
                 note = error.localizedDescription
             }
@@ -815,9 +815,9 @@ private enum Job {
     case scan, move, restore
     var title: String {
         switch self {
-        case .scan: "掃描中"
-        case .move: "移到垃圾桶中"
-        case .restore: "還原中"
+        case .scan: String(localized: "Scanning")
+        case .move: String(localized: "Moving to Trash")
+        case .restore: String(localized: "Restoring")
         }
     }
 }
@@ -829,16 +829,21 @@ private enum FileCategory: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .all: "全部項目"
-        case .duplicate: "重複檔案"
-        case .large: "大型檔案"
-        case .installer: "舊安裝檔"
-        case .archive: "壓縮檔"
-        case .ai: "AI 與自動化產物"
-        case .protected: "受保護項目"
-        case .history: "操作紀錄"
+        case .all: String(localized: "All Items")
+        case .duplicate: String(localized: "Duplicate Files")
+        case .large: String(localized: "Large Files")
+        case .installer: String(localized: "Old Installers")
+        case .archive: String(localized: "Archives")
+        case .ai: String(localized: "AI & Automation Artifacts")
+        case .protected: String(localized: "Protected Items")
+        case .history: String(localized: "History")
         case .line: "LINE"
         }
+    }
+
+    /// Sidebar is narrow (about 200 pt): the AI category uses a shorter English label there.
+    var sidebarTitle: String {
+        self == .ai ? String(localized: "AI & Automation") : title
     }
 
     var icon: String {
@@ -861,9 +866,9 @@ private enum FileSort: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .size: "檔案由大到小"
-        case .date: "最近修改優先"
-        case .name: "依檔名排序"
+        case .size: String(localized: "Largest First")
+        case .date: String(localized: "Recently Modified")
+        case .name: String(localized: "By Name")
         }
     }
 
@@ -880,10 +885,10 @@ private enum SizeFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .all: "所有大小"
-        case .oneMB: "至少 1 MB"
-        case .hundredMB: "至少 100 MB"
-        case .oneGB: "至少 1 GB"
+        case .all: String(localized: "Any Size")
+        case .oneMB: String(localized: "At least 1 MB")
+        case .hundredMB: String(localized: "At least 100 MB")
+        case .oneGB: String(localized: "At least 1 GB")
         }
     }
 
@@ -902,9 +907,9 @@ private enum DateFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .all: "所有修改日期"
-        case .lastWeek: "最近 7 天"
-        case .older: "至少 90 天前"
+        case .all: String(localized: "Any Date")
+        case .lastWeek: String(localized: "Last 7 Days")
+        case .older: String(localized: "At least 90 Days Ago")
         }
     }
 
@@ -929,12 +934,24 @@ private func parentPath(_ path: String) -> String {
     URL(fileURLWithPath: path).deletingLastPathComponent().path
 }
 
+private func itemCount(_ count: Int) -> String {
+    count == 1 ? String(localized: "1 item") : String(localized: "\(count.formatted()) items")
+}
+
+private func identicalCount(_ count: Int) -> String {
+    count == 1 ? String(localized: "1 identical file") : String(localized: "\(count.formatted()) identical files")
+}
+
+private func noticeCount(_ count: Int) -> String {
+    count == 1 ? String(localized: "Scan has 1 notice") : String(localized: "Scan has \(count.formatted()) notices")
+}
+
 private func statusTitle(_ value: String) -> String {
     switch value {
-    case "moved": "已移到垃圾桶"
-    case "restored": "已還原"
-    case "skipped": "已略過"
-    default: "失敗"
+    case "moved": String(localized: "Moved to Trash")
+    case "restored": String(localized: "Restored")
+    case "skipped": String(localized: "Skipped")
+    default: String(localized: "Failed")
     }
 }
 

@@ -84,7 +84,7 @@ enum EnginePrivacyTests {
             _ = try await client(fake.python, history: receipts).restore(receipt)
             preconditionFailure("restore should have thrown")
         } catch {
-            precondition(error.localizedDescription.contains("操作紀錄資料夾"), "\(error.localizedDescription)")
+            precondition(error.localizedDescription.contains("history folder is not safe"), "\(error.localizedDescription)")
         }
         precondition(!files.fileExists(atPath: fake.marker.path), "fake python must not run")
         let targetMode = try mode(target)
@@ -106,7 +106,7 @@ enum EnginePrivacyTests {
             _ = try await client(fake.python, history: receipts).restore(receipt)
             preconditionFailure("restore should have thrown")
         } catch {
-            precondition(error.localizedDescription.contains("操作紀錄資料夾"), "\(error.localizedDescription)")
+            precondition(error.localizedDescription.contains("history folder is not safe"), "\(error.localizedDescription)")
         }
         precondition(!files.fileExists(atPath: target.path), "dangling target was created")
         precondition(!files.fileExists(atPath: fake.marker.path), "fake python must not run")

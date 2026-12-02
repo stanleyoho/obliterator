@@ -1,0 +1,5 @@
+"NSDownloadsFolderUsageDescription" = "掃描你選取的下載檔案，並在你確認後進行清理。";
+"NSDocumentsFolderUsageDescription" = "掃描你選取的文件資料夾，並在你確認後進行清理。";
+"NSDesktopFolderUsageDescription" = "掃描你選取的桌面檔案，並在你確認後進行清理。";
+"NSRemovableVolumesUsageDescription" = "唯讀掃描你選取的外接磁碟資料夾。";
+"NSAppDataUsageDescription" = "唯讀計算 LINE 資料夾大小，不會修改或刪除任何檔案。";
