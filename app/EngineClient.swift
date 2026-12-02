@@ -46,22 +46,30 @@ private struct ProtocolError: LocalizedError {
 }
 
 struct EngineClient: Sendable {
-    private let python: URL
+    private let python: URL?
     private let script: URL
     private let historyDirectory: URL?
 
-    init(
-        python: URL? = nil,
-        script: URL? = nil,
-        historyDirectory: URL? = nil
-    ) {
-        let bundle = Bundle.main
-        self.python = python ?? URL(fileURLWithPath:
-            bundle.object(forInfoDictionaryKey: "CleanerPythonPath") as? String
-                ?? "/opt/homebrew/bin/python3")
-        self.script = script ?? bundle.url(forResource: "app_engine", withExtension: "py")
+    init(bundle: Bundle = .main, historyDirectory: URL? = nil) {
+        self.python = Self.bundledPython(in: bundle)
+        self.script = bundle.bundleURL.appendingPathComponent("Contents/Resources/app_engine.py")
+        self.historyDirectory = historyDirectory
+    }
+
+    init(python: URL?, script: URL? = nil, historyDirectory: URL? = nil) {
+        self.python = python ?? Self.bundledPython(in: .main)
+        self.script = script ?? Bundle.main.url(forResource: "app_engine", withExtension: "py")
             ?? URL(fileURLWithPath: "app_engine.py")
         self.historyDirectory = historyDirectory
+    }
+
+    private static func bundledPython(in bundle: Bundle) -> URL? {
+        guard let path = bundle.object(forInfoDictionaryKey: "ObliteratorPythonPath") as? String,
+              path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
+                  !$0.isEmpty && $0 != "." && $0 != ".."
+              }) else { return nil }
+        return bundle.bundleURL.appendingPathComponent("Contents", isDirectory: true)
+            .appendingPathComponent(path, isDirectory: false)
     }
 
     func backupReceipts() -> [Receipt] {
@@ -115,8 +123,11 @@ struct EngineClient: Sendable {
     private func run(_ command: String, _ request: Data) async throws -> Data {
         try await Task.detached(priority: .userInitiated) {
             let files = FileManager.default
-            guard files.isExecutableFile(atPath: python.path) else {
-                throw ProtocolError(message: "掃描引擎找不到 Python 3.11 以上版本（\(python.path)）。")
+            guard let python,
+                  let attributes = try? files.attributesOfItem(atPath: python.resolvingSymlinksInPath().path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  files.isExecutableFile(atPath: python.path) else {
+                throw ProtocolError(message: "掃描引擎的 Python 執行檔缺失或無法執行。請重新下載 Obliterator。")
             }
             let directory = files.temporaryDirectory
                 .appendingPathComponent("mac-file-cleaner-\(UUID().uuidString)", isDirectory: true)

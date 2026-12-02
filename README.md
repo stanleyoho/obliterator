@@ -1,6 +1,6 @@
 # Obliterator
 
-需要 macOS 和 Python 3.11 以上。垃圾桶操作另需 Apple Command Line Tools 的 `clang`，以及終端機能讀取使用者垃圾桶。掃描不需額外套件。
+從原始碼執行 CLI（`python3 cleaner.py …`）需要 macOS 和 Python 3.11 以上。垃圾桶操作另需 Apple Command Line Tools 的 `clang`，以及終端機能讀取使用者垃圾桶。掃描不需額外套件。
 
 在工作區根目錄執行。
 
@@ -8,7 +8,9 @@
 
 開啟同目錄下 `dist/Obliterator.app`，即可在視窗選擇資料夾、掃描、篩選和勾選。掃描後，先用底部的「檢視待清理項目」核對選取內容，確認後才會移到垃圾桶。操作紀錄可個別還原，若原路徑已有檔案會保留兩邊。垃圾桶往返需要 macOS 允許 App 存取使用者垃圾桶。
 
-Obliterator 需要 macOS 14 以上和包裝時指定的 Python 3.11 以上執行檔。這份 App 使用本機的 Homebrew Python。若 Python 路徑有變，可在本目錄執行 `./build-app.sh` 重新打包，或用 `CLEANER_PYTHON=/absolute/path/to/python3 ./build-app.sh` 指定新路徑。
+Obliterator 需要搭載 Apple 晶片（arm64）且執行 macOS 14 以上的 Mac。App 已內含掃描引擎所需的 Python。
+
+從原始碼建置 App 時，在本目錄執行 `./build-app.sh`。建置只支援 arm64，第一次建置需連網下載約 25 MB 的 Python runtime。預設快取為 `~/Library/Caches/obliterator-build`，可用 `OBLITERATOR_RUNTIME_CACHE` 指定其他目錄，或用 `OBLITERATOR_RUNTIME_URL` 指定下載網址。每次建置都會驗證 runtime 的 SHA-256。
 
 AI 產物可從側欄檢視。一般可重建的測試產物可選取。瀏覽器隱藏目錄中的 Playwright 暫存和待確認的 AI 產物為唯讀，原始碼、指引、交付候選、憑證和瀏覽器登入資料受保護。App 列出的大小是檔案大小，實際空間回收仍取決於磁碟和垃圾桶狀態。
 
