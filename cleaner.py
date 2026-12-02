@@ -52,7 +52,10 @@ LIBC.acl_to_text.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ssize_t)]
 LIBC.acl_to_text.restype = ctypes.c_void_p
 LIBC.acl_free.argtypes = [ctypes.c_void_p]
 LIBC.acl_free.restype = ctypes.c_int
+LIBC.confstr.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t]
+LIBC.confstr.restype = ctypes.c_size_t
 ACL_TYPE_EXTENDED = 0x100
+DARWIN_USER_TEMP_DIR = 65537
 
 
 
@@ -96,6 +99,34 @@ def directory_fd(path):
         for part in path.parts[1:]:
             fd = os.open(part, flags, dir_fd=fd)
             stack.callback(os.close, fd)
+        yield fd
+
+
+def operation_error_message(error, *, fallback=None):
+    if isinstance(error, OSError):
+        if error.errno in {errno.EACCES, errno.EPERM}:
+            return "權限不足，無法存取檔案或資料夾"
+        if error.errno in {errno.ELOOP, errno.ENOTDIR}:
+            return "路徑包含符號連結或非目錄項目"
+        if fallback is not None and error.errno is not None:
+            return fallback
+        if error.errno == errno.ENOENT:
+            return "檔案或資料夾已不存在"
+    return str(error)
+
+
+@contextmanager
+def trash_directory_fd(path):
+    # Translate opening errors without masking errors from the operation itself.
+    with ExitStack() as stack:
+        try:
+            fd = stack.enter_context(directory_fd(path))
+        except OSError as error:
+            message = "垃圾桶無法開啟"
+            detail = operation_error_message(error, fallback="") if error.errno is not None else ""
+            if detail:
+                message += f"。{detail}"
+            raise ValueError(message) from error
         yield fd
 
 
@@ -288,6 +319,10 @@ def current_identity(path):
         return identity(info)
 
 
+def duplicate_group(path, audit):
+    return next((group for group in audit["duplicates"] if path in group["paths"]), None)
+
+
 def check_selection(path, audit, protected, candidate=False, *, additional_candidates=()):
     if protected_path(path, protected, file_leaf=True):
         raise ValueError("路徑受保護")
@@ -302,9 +337,8 @@ def check_selection(path, audit, protected, candidate=False, *, additional_candi
         raise ValueError("此檔案有硬連結")
     if current[0] != HOME.stat().st_dev:
         raise ValueError("垃圾桶操作限使用者家目錄所在的磁碟區")
-    for group in audit["duplicates"]:
-        if key not in group["paths"]:
-            continue
+    group = duplicate_group(key, audit)
+    if group is not None:
         expected = group["fingerprint"]
         if list(fingerprint(path, current)) != expected:
             raise ValueError("檔案已變更，請重新掃描")
@@ -338,10 +372,21 @@ def confirm_move(path, file_bytes=None, reason=None):
     return sys.stdin.readline().strip() == "TRASH"
 
 
+def trash_lock_path():
+    size = LIBC.confstr(DARWIN_USER_TEMP_DIR, None, 0)
+    if not size:
+        raise ValueError("無法安全鎖定清理操作")
+    buffer = ctypes.create_string_buffer(size)
+    written = LIBC.confstr(DARWIN_USER_TEMP_DIR, buffer, size)
+    directory = Path(os.fsdecode(buffer.value))
+    if not 0 < written <= size or not directory.is_absolute():
+        raise ValueError("無法安全鎖定清理操作")
+    return directory / f"stanley-file-cleaner-{os.getuid()}.lock"
+
+
 @contextmanager
 def trash_lock():
-    lock = Path(tempfile.gettempdir()) / f"stanley-file-cleaner-{os.getuid()}.lock"
-    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = os.open(trash_lock_path(), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
@@ -369,30 +414,41 @@ def trash_helper(native_helper):
         yield binary
 
 
-def move_to_trash(path, audit, protected, candidate, *, native_helper=None, additional_candidates=()):
-    with trash_helper(native_helper) as binary:
-        with trash_lock():
-            check_selection(path, audit, protected, candidate, additional_candidates=additional_candidates)
-            with directory_fd(TRASH) as trash_fd:
-                trash_location = os.fstat(trash_fd)
-                if trash_location.st_dev != HOME.stat().st_dev:
-                    raise ValueError("垃圾桶不在使用者家目錄所在的磁碟區")
-                original = audit["files"][str(path)]["identity"]
+def move_to_trash(path, audit, protected, candidate, *, native_helper=None, additional_candidates=(),
+                  on_warning=None):
+    with trash_lock():
+        survivor = check_selection(path, audit, protected, candidate,
+                                   additional_candidates=additional_candidates)
+        with trash_directory_fd(TRASH) as trash_fd:
+            trash_location = os.fstat(trash_fd)
+            if trash_location.st_dev != HOME.stat().st_dev:
+                raise ValueError("垃圾桶不在使用者家目錄所在的磁碟區")
+            original = audit["files"][str(path)]["identity"]
+            with trash_helper(native_helper) as binary:
                 if current_identity(path) != original:
                     raise ValueError("檔案已變更，請重新掃描")
                 command = [str(binary), os.fsencode(path), *map(str, original)]
                 result = subprocess.check_output(command, stderr=subprocess.PIPE)
-                if not result:
-                    raise MovedWithoutReceipt("檔案已移到垃圾桶，但 macOS 沒有回傳位置。請從 Finder 還原。")
-                moved = Path(os.fsdecode(result))
-                if moved.parent != TRASH:
-                    raise MovedWithoutReceipt(f"檔案已移至 {moved}，請從 Finder 還原")
+            if not result:
+                raise MovedWithoutReceipt("檔案已移到垃圾桶，但 macOS 沒有回傳位置。請從 Finder 還原。")
+            moved = Path(os.fsdecode(result))
+            if moved.parent != TRASH:
+                raise MovedWithoutReceipt(f"檔案已移至 {moved}，請從 Finder 還原")
+            try:
+                moved_identity = current_identity(moved)
+            except (OSError, ValueError) as error:
+                raise MovedWithoutReceipt(f"檔案已移至 {moved}，無法建立回條，請從 Finder 還原") from error
+            if moved_identity[:3] != original[:3]:
+                raise MovedWithoutReceipt(f"檔案已移至 {moved}，無法驗證其身分，請從 Finder 還原")
+            if survivor is not None:
+                expected = duplicate_group(str(path), audit)["fingerprint"]
                 try:
-                    moved_identity = current_identity(moved)
-                except (OSError, ValueError) as error:
-                    raise MovedWithoutReceipt(f"檔案已移至 {moved}，無法建立回條，請從 Finder 還原") from error
-                if moved_identity[:3] != original[:3]:
-                    raise MovedWithoutReceipt(f"檔案已移至 {moved}，無法驗證其身分，請從 Finder 還原")
+                    still_matches = list(fingerprint(
+                        survivor, audit["files"][str(survivor)]["identity"])) == expected
+                except OSError:
+                    still_matches = False
+                if not still_matches and on_warning is not None:
+                    on_warning("保留副本已不存在或已變更。")
     return {"original": str(path), "trash": str(moved), "identity": moved_identity}
 
 
@@ -401,21 +457,24 @@ def restore(receipt, trash, protected=()):
     source = absolute(receipt["trash"])
     if source.parent != trash or protected_path(original, protected, file_leaf=True):
         raise ValueError("還原來源或目的地超出允許範圍")
-    try:
-        with directory_fd(trash) as source_fd, directory_fd(original.parent) as destination_fd:
-            info = os.stat(source.name, dir_fd=source_fd, follow_symlinks=False)
-            if not safe_regular(info) or info.st_nlink != 1 or identity(info) != receipt["identity"]:
-                raise ValueError("垃圾桶中的檔案已變更")
-            # Darwin RENAME_EXCL fails atomically if the original path has been reused.
-            result = LIBC.renameatx_np(source_fd, os.fsencode(source.name), destination_fd,
-                                       os.fsencode(original.name), 0x00000004)
-            if result != 0:
-                error = ctypes.get_errno()
-                raise OSError(error, os.strerror(error), str(original))
-    except OSError as error:
-        if error.errno in {errno.ENOTDIR, errno.ELOOP}:
-            raise ValueError("還原路徑包含符號連結或非目錄項目") from error
-        raise
+    with trash_directory_fd(trash) as source_fd, ExitStack() as stack:
+        try:
+            destination_fd = stack.enter_context(directory_fd(original.parent))
+        except FileNotFoundError as error:
+            raise ValueError("原資料夾已不存在") from error
+        except OSError as error:
+            if error.errno in {errno.ENOTDIR, errno.ELOOP}:
+                raise ValueError(operation_error_message(error)) from error
+            raise
+        info = os.stat(source.name, dir_fd=source_fd, follow_symlinks=False)
+        if not safe_regular(info) or info.st_nlink != 1 or identity(info) != receipt["identity"]:
+            raise ValueError("垃圾桶中的檔案已變更")
+        # Darwin RENAME_EXCL fails atomically if the original path has been reused.
+        result = LIBC.renameatx_np(source_fd, os.fsencode(source.name), destination_fd,
+                                   os.fsencode(original.name), 0x00000004)
+        if result != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(original))
     return original
 
 
@@ -494,17 +553,25 @@ def main(argv=None):
                       else "你指定的清理候選，報告沒有可保留的對應副本")
             if not confirm_move(path, audit["files"][str(path)]["bytes"], reason):
                 return 0
-            receipt = move_to_trash(path, audit, protected, args.candidate)
+            warnings = []
+            receipt = move_to_trash(path, audit, protected, args.candidate, on_warning=warnings.append)
             print("已移到垃圾桶。還原命令：")
             print(shlex.join([sys.executable, str(Path(__file__).resolve()), "restore",
                               json.dumps(receipt, ensure_ascii=True)]))
+            if warnings:
+                print(f"警告：{warnings[0]}請使用上方命令還原這個檔案。", file=sys.stderr)
+                return 3
         else:
             with trash_lock():
                 path = restore(args.receipt, TRASH, protected)
             print(f"已還原 {path}")
+    except MovedWithoutReceipt as error:
+        print(f"已移到垃圾桶，但沒有還原回條。{error}", file=sys.stderr)
+        return 3
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         detail = (os.fsdecode(error.stderr).strip()
-                  if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error))
+                  if isinstance(error, subprocess.CalledProcessError) and error.stderr
+                  else operation_error_message(error))
         print(f"操作失敗 · {detail}", file=sys.stderr)
         return 1
     return 0
