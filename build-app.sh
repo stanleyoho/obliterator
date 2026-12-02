@@ -1,12 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 
+project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release-common.sh
+source "$project/scripts/release-common.sh"
+parse_build_options "$@"
+
 if [ "$(uname -m)" != arm64 ]; then
     printf '%s\n' "Obliterator requires an arm64 build host." >&2
     exit 1
 fi
 
-project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$project/runtime/python.env"
 read -r expected_sha256 locked_tarball < "$project/runtime/python.sha256"
 if [[ "$locked_tarball" != "$PYTHON_TARBALL" || ! "$expected_sha256" =~ ^[a-f0-9]{64}$ ]]; then
@@ -78,9 +82,16 @@ rm -rf -- "$stdlib"/{ensurepip,idlelib,tkinter,turtle.py,turtledemo,site-package
 # Populate portable bytecode before signing, including for direct CLI invocations.
 "$interpreter" -I -B -m compileall -q -f -s "$stdlib" "$stdlib"
 
-cp "$project/app/Info.plist" "$bundle/Contents/Info.plist"
+plist="$bundle/Contents/Info.plist"
+cp "$project/app/Info.plist" "$plist"
+if [ -n "$version" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${version%%-rc.*}" "$plist"
+fi
+if [ -n "$build" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$plist"
+fi
 cp -R "$project"/app/*.lproj "$resources/"
-/usr/libexec/PlistBuddy -c "Add :ObliteratorPythonPath string $python_path" "$bundle/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :ObliteratorPythonPath string $python_path" "$plist"
 cp "$project/THIRD-PARTY-NOTICES.md" "$resources/"
 cp "$project/cleaner.py" "$project/ai_audit.py" "$project/app_engine.py" "$resources/"
 /usr/bin/clang -target "$target" -fobjc-arc -Wall -Wextra -Werror \
