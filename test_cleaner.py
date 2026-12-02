@@ -1,8 +1,12 @@
+import ast
 from contextlib import nullcontext
 import io
 import json
 import os
 import pwd
+import re
+from string import Formatter
+import tokenize
 import unicodedata
 import subprocess
 import sys
@@ -13,6 +17,100 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cleaner
+
+
+HAN = re.compile(r"[㐀-鿿]")
+
+
+def assert_cli_languages(test, script, arguments, english, chinese, *, json_arguments):
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"LC_ALL", "LC_MESSAGES", "LANG"}}
+
+    def run(options=(), overrides=None, *, args=arguments):
+        return subprocess.run(
+            [sys.executable, "-B", str(script), *options, *args],
+            env={**env, **(overrides or {})}, text=True, capture_output=True,
+        )
+
+    cases = [
+        (("zh-Hant",), {"LANG": "C"}, chinese),
+        (("en",), {"LANG": "zh_TW.UTF-8"}, english),
+        ((), {"LANG": "zh_TW.UTF-8"}, chinese),
+        ((), {"LANG": "zh_HK.UTF-8"}, chinese),
+        ((), {"LANG": "zh_MO.UTF-8"}, chinese),
+        ((), {"LANG": "zh-Hant"}, chinese),
+        ((), {"LANG": "zh_Hant"}, chinese),
+        ((), {"LANG": "en_US.UTF-8"}, english),
+        ((), {"LANG": "zh_CN.UTF-8"}, english),
+        ((), {}, english),
+        ((), {"LC_ALL": "en_US.UTF-8", "LANG": "zh_TW.UTF-8"}, english),
+        ((), {"LC_ALL": "", "LC_MESSAGES": "zh_TW.UTF-8", "LANG": "C"}, chinese),
+    ]
+    for options, locale, expected in cases:
+        with test.subTest(options=options, locale=locale):
+            result = run(("--lang", *options) if options else (), locale)
+            test.assertEqual(result.returncode, 0, result.stderr)
+            test.assertIn(expected, result.stdout)
+    test.assertEqual(run(("--lang", "ja")).returncode, 2)
+    help_result = run(("--lang", "zh-Hant", "--help"), args=())
+    test.assertEqual(help_result.returncode, 0, help_result.stderr)
+    test.assertIn("usage:", help_result.stdout)
+    test.assertNotRegex(help_result.stdout, HAN)
+    documents = []
+    for lang in ("en", "zh-Hant"):
+        result = run(("--lang", lang), args=json_arguments)
+        test.assertEqual(result.returncode, 0, result.stderr)
+        documents.append(json.loads(result.stdout))
+    test.assertEqual(documents[0].keys(), documents[1].keys())
+    return documents
+
+
+class MessageTests(unittest.TestCase):
+    def test_han_only_in_zh_hant_table(self):
+        for name in ("cleaner.py", "app_engine.py", "ai_audit.py"):
+            path = Path(__file__).with_name(name)
+            code = path.read_text(encoding="utf-8")
+            tree = ast.parse(code)
+            allowed = set()
+            if name == "cleaner.py":
+                for node in tree.body:
+                    if (isinstance(node, ast.Assign)
+                            and any(isinstance(target, ast.Name) and target.id == "ZH_HANT"
+                                    for target in node.targets)):
+                        self.assertIsInstance(node.value, ast.Dict)
+                        allowed.update(node.value.values)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in allowed:
+                    self.assertNotRegex(node.value, HAN, f"{name}:{node.lineno}")
+            allowed_lines = {line for node in allowed for line in range(node.lineno, node.end_lineno + 1)}
+            for token in tokenize.generate_tokens(io.StringIO(code).readline):
+                if token.type == tokenize.COMMENT or token.start[0] not in allowed_lines:
+                    self.assertNotRegex(token.string, HAN, f"{name}:{token.start[0]}")
+
+    def test_translation_tables_match(self):
+        self.assertTrue(hasattr(cleaner, "EN") and hasattr(cleaner, "ZH_HANT"))
+        self.assertTrue(cleaner.EN)
+        self.assertEqual(cleaner.EN.keys(), cleaner.ZH_HANT.keys())
+        formatter = Formatter()
+        for key, english in cleaner.EN.items():
+            with self.subTest(key=key):
+                chinese = cleaner.ZH_HANT[key]
+                self.assertRegex(key, r"^[a-z][a-z0-9_]*$")
+                self.assertTrue(english.strip() and chinese.strip())
+                self.assertNotRegex(english, HAN)
+                self.assertRegex(chinese, HAN)
+                fields = [{name for _, name, _, _ in formatter.parse(template) if name is not None}
+                          for template in (english, chinese)]
+                self.assertEqual(*fields)
+                for name in fields[0]:
+                    self.assertRegex(name, r"^[a-z][a-z0-9_]*$")
+
+    def test_message_arguments_are_verbatim(self):
+        self.assertTrue(callable(getattr(cleaner, "message", None)))
+        path = "/example/{0}-{name}-%s-}.zip"
+        for lang in ("en", "zh-Hant"):
+            with self.subTest(lang=lang):
+                self.assertIn(path, cleaner.message("restored_path", lang, path=path))
 
 
 class CleanerTests(unittest.TestCase):
@@ -31,6 +129,13 @@ class CleanerTests(unittest.TestCase):
 
     def audit(self, *protected):
         return cleaner.scan([self.data], list(protected))
+
+    def test_cli_lang_option_and_environment(self):
+        self.write("regular.txt")
+        args = ("scan", str(self.data))
+        assert_cli_languages(self, Path(cleaner.__file__), args,
+                             "Read-only Mac File Audit", "Mac 檔案唯讀健檢",
+                             json_arguments=(*args, "--format", "json"))
 
     def test_read_only_audit_groups_exact_copies_and_flags_old_installers(self):
         original = self.write("folder/same.txt")
@@ -85,17 +190,17 @@ class CleanerTests(unittest.TestCase):
         b = self.write("b.txt")
         audit = self.audit()
         b.unlink()
-        with self.assertRaisesRegex(ValueError, "副本"):
+        with self.assertRaisesRegex(ValueError, "remaining copy"):
             cleaner.check_selection(a, audit, [])
         a.write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "變更"):
+        with self.assertRaisesRegex(ValueError, "File changed"):
             cleaner.check_selection(a, audit, [])
 
     def test_directory_alias_is_not_a_second_copy(self):
         a = self.write("Only.txt")
         alias = self.data.with_name("DATA")
         if not alias.exists():
-            self.skipTest("本機測試卷區分大小寫")
+            self.skipTest("The test volume is case-sensitive.")
         result = cleaner.scan([self.data, alias])
         self.assertEqual(result["files_scanned"], 1)
         self.assertEqual(result["duplicates"], [])
@@ -107,7 +212,7 @@ class CleanerTests(unittest.TestCase):
         report = self.audit()
         self.assertEqual(cleaner.check_selection(a, report, [], True), b)
         a.unlink()
-        with self.assertRaisesRegex(ValueError, "副本"):
+        with self.assertRaisesRegex(ValueError, "remaining copy"):
             cleaner.check_selection(b, report, [], True)
 
     def test_cli_rejects_replacement_after_preview_even_in_candidate_mode(self):
@@ -116,11 +221,11 @@ class CleanerTests(unittest.TestCase):
         report.write_text(json.dumps(self.audit()))
         a.write_bytes(b"replacement")
         result = subprocess.run([
-            sys.executable, str(Path(cleaner.__file__)), "trash",
+            sys.executable, "-B", str(Path(cleaner.__file__)), "--lang", "en", "trash",
             str(a), "--report", str(report), "--candidate"
         ], capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("檔案已變更", result.stderr)
+        self.assertIn("File changed", result.stderr)
         self.assertEqual(a.read_bytes(), b"replacement")
 
     def test_app_exclusions_and_extra_candidate_keep_existing_guards(self):
@@ -133,13 +238,13 @@ class CleanerTests(unittest.TestCase):
             cleaner.check_selection(safe, audit, [], True)
         self.assertIsNone(cleaner.check_selection(safe, audit, [], True, additional_candidates={str(safe)}))
         safe.write_bytes(b"new output")
-        with self.assertRaisesRegex(ValueError, "檔案已變更"):
+        with self.assertRaisesRegex(ValueError, "File changed"):
             cleaner.check_selection(safe, audit, [], True, additional_candidates={str(safe)})
 
     def test_moving_a_hard_link_is_refused(self):
         a = self.write("a.txt")
         os.link(a, self.data / "b.txt")
-        with self.assertRaisesRegex(ValueError, "硬連結"):
+        with self.assertRaisesRegex(ValueError, "hard links"):
             cleaner.check_selection(a, self.audit(), [])
 
     def test_confirmation_requires_exact_input_from_a_terminal(self):
@@ -199,7 +304,7 @@ class CleanerTests(unittest.TestCase):
         with patch.object(cleaner, "TRASH", trash), patch.object(cleaner, "confirm_move", return_value=True), \
                 patch.object(cleaner, "trash_helper", return_value=nullcontext(binary)), \
                 patch("sys.stdout", stdout), patch("sys.stderr", stderr):
-            code = cleaner.main(["trash", str(target), "--report", str(report), "--candidate"])
+            code = cleaner.main(["--lang", "en", "trash", str(target), "--report", str(report), "--candidate"])
         return code, stdout.getvalue(), stderr.getvalue()
 
     def test_cli_warns_when_peer_disappears_after_move(self):
@@ -212,9 +317,9 @@ class CleanerTests(unittest.TestCase):
             f"Path({str(peer)!r}).unlink()\n"
             f"sys.stdout.buffer.write(os.fsencode({str(moved)!r}))\n")
         self.assertEqual(code, 3)
-        self.assertIn("還原命令", stdout)
+        self.assertIn("Restore command", stdout)
         self.assertIn("cleaner.py restore", stdout)
-        self.assertIn("保留副本", stderr)
+        self.assertIn("remaining copy", stderr)
         self.assertEqual(moved.read_bytes(), b"duplicate")
         self.assertFalse(peer.exists())
 
@@ -227,9 +332,9 @@ class CleanerTests(unittest.TestCase):
             f"Path(sys.argv[1]).rename({str(moved)!r})\n")
         self.assertEqual(code, 3)
         self.assertEqual(stdout, "")
-        self.assertTrue(stderr.startswith("已移到垃圾桶，但沒有還原回條"))
+        self.assertTrue(stderr.startswith("Moved to the Trash without a restore receipt."))
         self.assertIn("Finder", stderr)
-        self.assertNotIn("操作失敗", stderr)
+        self.assertNotIn("Operation failed", stderr)
         self.assertEqual(moved.read_bytes(), b"duplicate")
 
     def test_trash_lock_path_ignores_tmpdir(self):
@@ -242,7 +347,7 @@ class CleanerTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first, darwin_temp / f"stanley-file-cleaner-{os.getuid()}.lock")
         with patch.object(cleaner.LIBC, "confstr", return_value=0):
-            with self.assertRaisesRegex(ValueError, "無法安全鎖定清理操作"):
+            with self.assertRaisesRegex(ValueError, "Could not safely lock the cleanup operation"):
                 cleaner.trash_lock_path()
 
     def test_symlinked_lock_file_is_refused(self):

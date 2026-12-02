@@ -2,10 +2,26 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import ai_audit
 from ai_audit import inspect
+from test_cleaner import assert_cli_languages
 
 
 class AiAuditTests(unittest.TestCase):
+    def test_cli_lang_option_and_environment(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / "AGENTS.md").write_text("Project rules", encoding="utf-8")
+            args = (str(root),)
+            english, chinese = assert_cli_languages(
+                self, Path(ai_audit.__file__), args,
+                "Read-only AI and Automation Inventory", "AI 與自動化產物唯讀盤點",
+                json_arguments=(*args, "--format", "json"),
+            )
+            self.assertEqual(english["matches"][0].keys(), chinese["matches"][0].keys())
+            self.assertIn("AI project instructions", english["matches"][0]["reason"])
+            self.assertIn("AI 工作指引", chinese["matches"][0]["reason"])
+
     def test_inventory_preserves_project_scope_and_filters_credentials(self):
         with TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -19,7 +35,9 @@ class AiAuditTests(unittest.TestCase):
                 "project/credentials/ai-output.txt": b"private",
                 "project/ai-output/report.pdf": b"report",
                 "project/ai-output/report (1).pdf": b"report",
+                "project/ai-output/report 副本.pdf": b"report",
                 "project/ai-output/report-final.pdf": b"finished",
+                "project/ai-output/report-定稿.pdf": b"finished",
                 "project/ai-output/cert.pem": b"private",
                 "project/ai-output/.env": b"private",
                 "project/src/component.ts": b"unrelated",
@@ -43,12 +61,14 @@ class AiAuditTests(unittest.TestCase):
                 "project/.playwright-mcp/run.png": "temporary",
                 "project/ai-output/report.pdf": "review",
                 "project/ai-output/report (1).pdf": "review",
+                "project/ai-output/report 副本.pdf": "review",
                 "project/ai-output/report-final.pdf": "keep",
+                "project/ai-output/report-定稿.pdf": "keep",
             })
             self.assertEqual({row["project"] for row in matches.values()}, {str(root / "project")})
             self.assertEqual(len(result["possible_copies"]), 1)
             self.assertEqual({Path(p).name for p in result["possible_copies"][0]["paths"]},
-                             {"report.pdf", "report (1).pdf"})
+                             {"report.pdf", "report (1).pdf", "report 副本.pdf"})
             for name, data in files.items():
                 self.assertEqual((root / name).read_bytes(), data)
                 self.assertEqual((root / name).stat().st_mtime_ns, timestamps[name])
@@ -58,7 +78,7 @@ class AiAuditTests(unittest.TestCase):
             root = Path(temp).resolve() / "credentials" / "ai-output"
             root.mkdir(parents=True)
             (root / "secret-report.pdf").write_bytes(b"private")
-            with self.assertRaisesRegex(ValueError, "受保護"):
+            with self.assertRaisesRegex(ValueError, "protected"):
                 inspect(root)
 
     def test_unmarked_root_groups_direct_files_as_possible_copies(self):

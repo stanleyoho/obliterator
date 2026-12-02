@@ -13,15 +13,16 @@ import uuid
 
 import ai_audit
 import cleaner
+from cleaner import message, normalize_lang
 
 
 SNAPSHOT_VERSION = 1
 SNAPSHOT_TTL = 24 * 60 * 60
 BUNDLE_HELPER = Path(__file__).absolute().parent.parent / "MacOS" / "file-cleaner-trash"
 CANDIDATE_CATEGORIES = {
-    "large_files": ("large", "檔案至少有 250 MiB"),
-    "old_installers": ("installer", "安裝檔已超過 90 天"),
-    "archives": ("archive", "此檔案是壓縮封存檔"),
+    "large_files": ("large", "file_large"),
+    "old_installers": ("installer", "installer_old"),
+    "archives": ("archive", "file_archive"),
 }
 
 
@@ -50,12 +51,13 @@ def protect(row, reason):
 
 
 def scan_request(request):
+    lang = normalize_lang(request.get("lang"))
     roots = request["roots"]
     if (not isinstance(roots, list) or not roots
             or any(not isinstance(root, str) or not Path(root).is_absolute() for root in roots)):
-        raise ValueError("請選擇至少一個本機資料夾")
+        raise ValueError(message("select_local_folder", lang))
     started = time.time()
-    audit = cleaner.scan(roots, exclude=path_is_private)
+    audit = cleaner.scan(roots, exclude=path_is_private, lang=lang)
     rows = {}
 
     def row_for(path):
@@ -64,20 +66,20 @@ def scan_request(request):
             rows[path] = new_row(path, file["bytes"], file["identity"][3] / 1e9)
         return rows[path]
 
-    for key, (category, reason) in CANDIDATE_CATEGORIES.items():
+    for key, (category, reason_key) in CANDIDATE_CATEGORIES.items():
         for file in audit[key]:
-            annotate(row_for(file["path"]), category, reason, True)
+            annotate(row_for(file["path"]), category, message(reason_key, lang), True)
     for group in audit["duplicates"]:
         group_id = ":".join(group["fingerprint"])
         for path in group["paths"]:
             row = row_for(path)
             row["group"] = group_id
-            annotate(row, "duplicate", "內容與檔案屬性相同，群組至少保留一份", True)
+            annotate(row, "duplicate", message("duplicate_reason", lang), True)
     for group in audit["metadata_variants"]:
         for path in group["paths"]:
             row = row_for(path)
             if "duplicate" not in row["categories"]:
-                protect(row, "內容相同但檔案屬性不同，請保留並人工檢查")
+                protect(row, message("metadata_reason", lang))
 
     ai_temporary = set()
     issues = list(audit["issues"])
@@ -86,9 +88,9 @@ def scan_request(request):
         if root in failed_roots:
             continue
         try:
-            inventory = ai_audit.inspect(root)
+            inventory = ai_audit.inspect(root, lang=lang)
         except (OSError, ValueError) as error:
-            issues.append({"path": root, "reason": str(error)})
+            issues.append({"path": root, "reason": cleaner.operation_error_message(error, lang=lang)})
             continue
         issues.extend(inventory["issues"])
         for match in inventory["matches"]:
@@ -98,11 +100,11 @@ def scan_request(request):
             row = rows[path]
             annotate(row, "ai", match["reason"])
             if match["category"] == "keep":
-                protect(row, "建議保留的專案資產")
+                protect(row, message("keep_project_asset", lang))
             elif match["category"] == "review":
-                protect(row, "用途待確認")
+                protect(row, message("review_file_purpose", lang))
             elif path not in audit["files"]:
-                protect(row, "位於受保護或略過的資料夾")
+                protect(row, message("protected_or_skipped_folder", lang))
             elif "protected" not in row["categories"]:
                 row["selectable"] = True
                 ai_temporary.add(path)
@@ -113,19 +115,19 @@ def scan_request(request):
             continue
         info = audit["files"][path]["identity"]
         if info[6] != 1:
-            protect(row, "檔案有硬連結")
+            protect(row, message("row_hard_link", lang))
         elif info[0] != home_device:
-            protect(row, "只能移動使用者家目錄所在磁碟區的檔案")
+            protect(row, message("row_other_volume", lang))
 
     warnings = []
     if issues:
-        warnings = ["掃描未完成，本次結果僅能檢視。"]
+        warnings = [message("scan_read_only", lang)]
         warnings.extend(f"{item['path']} · {item['reason']}" for item in issues[:12])
         if len(issues) > 12:
-            warnings.append(f"另有 {len(issues) - 12} 個項目無法掃描。")
+            warnings.append(message("more_scan_issues", lang, count=len(issues) - 12))
         for row in rows.values():
             if row["selectable"]:
-                protect(row, "掃描未完成，請重新掃描")
+                protect(row, message("scan_incomplete", lang))
 
     snapshot_audit = {key: audit[key] for key in ("roots", "protected", "duplicates",
                                                  "metadata_variants", *CANDIDATE_CATEGORIES)}
@@ -145,7 +147,7 @@ def outcome(path, status, message, receipt=None):
     return result
 
 
-def update_receipt_backup(receipt, *, remove=False):
+def update_receipt_backup(receipt, *, remove=False, lang="en"):
     configured = os.environ.get("FILE_CLEANER_HISTORY_DIR")
     if not configured:
         return
@@ -155,7 +157,7 @@ def update_receipt_backup(receipt, *, remove=False):
     with cleaner.directory_fd(history) as folder:
         info = os.fstat(folder)
         if info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise PermissionError("操作紀錄備援目錄必須限本人存取")
+            raise PermissionError(message("private_backup_folder", lang))
         if remove:
             try:
                 os.unlink(name, dir_fd=folder)
@@ -178,6 +180,12 @@ def update_receipt_backup(receipt, *, remove=False):
                 pass
 
 
+def backup_warning(key, text, error, lang):
+    fallback = message("backup_check_access", lang)
+    detail = cleaner.operation_error_message(error, fallback=fallback, lang=lang)
+    return message(key, lang, result=text.removesuffix("\u3002"), detail=detail)
+
+
 def running_in_app_bundle():
     resources = Path(__file__).absolute().parent
     return (resources.name == "Resources" and resources.parent.name == "Contents"
@@ -185,25 +193,26 @@ def running_in_app_bundle():
 
 
 def move_request(request):
+    lang = normalize_lang(request.get("lang"))
     keys = request["paths"]
     if (not isinstance(keys, list)
             or any(not isinstance(path, str) or not Path(path).is_absolute() for path in keys)):
-        raise ValueError("待清理清單包含無效的檔案路徑")
+        raise ValueError(message("invalid_move_paths", lang))
     keys = list(dict.fromkeys(keys))
     if not keys:
         return {"results": []}
     helper_available = BUNDLE_HELPER.is_file()
     if running_in_app_bundle() and (not helper_available or BUNDLE_HELPER.is_symlink()):
-        message = "找不到垃圾桶元件，請重新下載 Obliterator。"
-        return {"results": [outcome(path, "failed", message) for path in keys]}
+        text = message("helper_missing", lang)
+        return {"results": [outcome(path, "failed", text) for path in keys]}
     selected = set(keys)
     snapshot = request["snapshot"]
     if snapshot["version"] != SNAPSHOT_VERSION:
-        raise ValueError("掃描版本不相容，請重新掃描")
+        raise ValueError(message("scan_version", lang))
     if not 0 <= time.time() - snapshot["scanned_at"] <= SNAPSHOT_TTL:
-        return {"results": [outcome(path, "skipped", "掃描已過期，請重新掃描") for path in keys]}
+        return {"results": [outcome(path, "skipped", message("scan_expired", lang)) for path in keys]}
     if not snapshot["complete"]:
-        return {"results": [outcome(path, "skipped", "掃描未完成，請重新掃描") for path in keys]}
+        return {"results": [outcome(path, "skipped", message("scan_incomplete", lang)) for path in keys]}
 
     audit = snapshot["audit"]
     eligible = set(snapshot["selectable"])
@@ -219,81 +228,84 @@ def move_request(request):
         target = cleaner.scan_root(cleaner.absolute(key))
         if (key != str(target) or key not in eligible or path_is_private(target)
                 or not any(cleaner.under(target, root) for root in roots)):
-            results.append(outcome(key, "skipped", "此項目受保護或不在掃描的可清理範圍"))
+            results.append(outcome(key, "skipped", message("outside_cleanup_scope", lang)))
             continue
         narrowed = audit
         group = groups.get(key)
         if group is not None:
             remaining = [path for path in group["paths"] if path not in selected]
             if not remaining:
-                results.append(outcome(key, "skipped", "重複群組至少需保留一份"))
+                results.append(outcome(key, "skipped", message("keep_one_copy", lang)))
                 continue
             narrowed = {**audit, "duplicates": [{**group, "paths": [key, *remaining]}]}
         warnings = []
         try:
             receipt = cleaner.move_to_trash(target, narrowed, protected, True,
-                                            on_warning=warnings.append, **options)
+                                            on_warning=warnings.append, lang=lang, **options)
         except cleaner.MovedWithoutReceipt as error:
             results.append(outcome(key, "moved", str(error)))
         except (ValueError, FileNotFoundError) as error:
-            results.append(outcome(key, "skipped", cleaner.operation_error_message(error)))
+            results.append(outcome(key, "skipped", cleaner.operation_error_message(error, lang=lang)))
         except subprocess.CalledProcessError as error:
-            stderr = error.stderr
-            if isinstance(stderr, bytes):
-                stderr = stderr.decode("utf-8", "replace")
-            detail = stderr.strip() if stderr else "macOS 未完成垃圾桶操作"
+            detail = cleaner.trash_helper_error(error, lang)
             results.append(outcome(key, "failed", detail))
         except OSError as error:
-            detail = cleaner.operation_error_message(error, fallback="請確認檔案與垃圾桶可存取")
-            results.append(outcome(key, "failed", f"垃圾桶操作失敗。{detail}"))
+            fallback = message("check_trash_access", lang)
+            detail = cleaner.operation_error_message(error, fallback=fallback, lang=lang)
+            results.append(outcome(key, "failed", message("trash_failed", lang, detail=detail)))
         else:
-            message = "已移到垃圾桶"
+            text = message("moved", lang)
             if warnings:
-                message += f"，但{warnings[0]}請在操作紀錄還原這個檔案。"
+                text = message("moved_with_warning", lang, warning=warnings[0])
             try:
-                update_receipt_backup(receipt)
+                update_receipt_backup(receipt, lang=lang)
             except OSError as error:
-                detail = cleaner.operation_error_message(error, fallback="請確認備援資料夾可存取")
-                message += f"。備援紀錄未儲存 · {detail}"
-            results.append(outcome(key, "moved", message, receipt))
+                text = backup_warning("backup_unsaved", text, error, lang)
+            results.append(outcome(key, "moved", text, receipt))
     return {"results": results}
 
 
 def restore_request(request):
+    lang = normalize_lang(request.get("lang"))
     receipt = request["receipt"]
     original = receipt["original"]
     try:
         if path_is_private(cleaner.scan_root(cleaner.absolute(original))):
-            raise ValueError("還原目的地受保護")
-        with cleaner.trash_lock():
-            cleaner.restore(receipt, cleaner.TRASH)
+            raise ValueError(message("restore_destination_protected", lang))
+        with cleaner.trash_lock(lang=lang):
+            cleaner.restore(receipt, cleaner.TRASH, lang=lang)
     except FileExistsError:
-        result = outcome(original, "failed", "原路徑已有檔案，已保留兩邊的檔案")
+        result = outcome(original, "failed", message("restore_destination_exists", lang))
     except (OSError, ValueError) as error:
-        detail = cleaner.operation_error_message(error, fallback="無法還原，請確認檔案與資料夾可存取")
+        fallback = message("restore_failed", lang)
+        detail = cleaner.operation_error_message(error, fallback=fallback, lang=lang)
         result = outcome(original, "failed", detail)
     else:
-        message = "已還原至原路徑"
+        text = message("restored_original", lang)
         try:
-            update_receipt_backup(receipt, remove=True)
+            update_receipt_backup(receipt, remove=True, lang=lang)
         except OSError as error:
-            detail = cleaner.operation_error_message(error, fallback="請確認備援資料夾可存取")
-            message += f"。備援紀錄未更新 · {detail}"
-        result = outcome(original, "restored", message)
+            text = backup_warning("backup_not_updated", text, error, lang)
+        result = outcome(original, "restored", text)
     return {"results": [result]}
 
 
 def main(argv):
     commands = {"scan": scan_request, "move": move_request, "restore": restore_request}
     if len(argv) != 2 or argv[1] not in commands:
-        print("請指定 scan、move 或 restore", file=sys.stderr)
+        print(message("command_required", "en"), file=sys.stderr)
         return 2
+    lang = "en"
     try:
         request = json.load(sys.stdin)
+        if not isinstance(request, dict):
+            raise ValueError(message("request_object_required", lang))
+        lang = normalize_lang(request.get("lang"))
         result = commands[argv[1]](request)
         print(json.dumps(result, ensure_ascii=True, allow_nan=False))
     except (OSError, ValueError, KeyError, TypeError) as error:
-        print(f"操作失敗 · {error}", file=sys.stderr)
+        print(message("operation_failed", lang, detail=cleaner.operation_error_message(error, lang=lang)),
+              file=sys.stderr)
         return 1
     return 0
 

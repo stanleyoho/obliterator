@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 import stat
 
-from cleaner import DATALESS, HOME, absolute, directory_fd, protected_path, scan_root, size_label
+from cleaner import (DATALESS, HOME, absolute, cli_lang, directory_fd, message,
+                     operation_error_message, protected_path, scan_root, size_label)
 
 TOOL_FOLDERS = {".playwright-mcp", "playwright-report", "test-results"}
 AI_FOLDERS = {"ai-output", "ai-outputs", "ai-generated", "chatgpt exports", "codex-artifacts",
@@ -28,8 +29,12 @@ SECRET_NAMES = {"token", "tokens", "cookie", "cookies", "storagestate", "storage
                 "storage_state", "login-data"}
 SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".mobileprovision", ".kdbx", ".keystore"}
 AI_NAME = re.compile(r"(?:^|[\W_])(?:chatgpt|claude|codex|chatcut|gemini|ai[ _-](?:output|generated))[\W_]", re.I)
-DELIVERY = re.compile(r"(?:^|[\W_])(?:final|deliverable|handoff|approved)(?:$|[\W_])|定稿|交付|成品", re.I)
-COPY_SUFFIX = re.compile(r"(?:\s*\(\d+\)|[ _-]+(?:copy|副本|複本)(?:\s*\d+)?)$", re.I)
+# The Unicode escapes match Traditional Chinese filename markers in either UI language.
+DELIVERY = re.compile(
+    r"(?:^|[\W_])(?:final|deliverable|handoff|approved)(?:$|[\W_])|\u5b9a\u7a3f|\u4ea4\u4ed8|\u6210\u54c1",
+    re.I,
+)
+COPY_SUFFIX = re.compile(r"(?:\s*\(\d+\)|[ _-]+(?:copy|\u526f\u672c|\u8907\u672c)(?:\s*\d+)?)$", re.I)
 TEMP_SUFFIXES = {".tmp", ".temp", ".log", ".bak", ".partial"}
 SOURCE_SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".swift",
                    ".java", ".rb", ".go", ".rs", ".sh", ".sql", ".db", ".sqlite", ".sqlite3"}
@@ -47,34 +52,34 @@ def is_excluded(path):
             or private_name(path))
 
 
-def classify(path, tool_context, ai_context, project_uses_ai):
+def classify(path, tool_context, ai_context, project_uses_ai, *, lang="en"):
     name = path.name.casefold()
     if name in RULE_FILES:
-        return "keep", "AI 工作指引"
+        return "keep", message("ai_instructions", lang)
     name_hint = bool(AI_NAME.search(name))
     if not (tool_context or ai_context or name_hint):
         if not (project_uses_ai and DELIVERY.search(name)):
             return None
     if name == "readme.md" or path.suffix.casefold() in SOURCE_SUFFIXES:
-        return "keep", "專案說明、程式原始碼或資料庫"
+        return "keep", message("ai_project_source", lang)
     if DELIVERY.search(name):
-        return "keep", "檔名顯示可能是交付、定稿或交接檔"
+        return "keep", message("ai_delivery_name", lang)
     if tool_context:
-        return "temporary", f"位於 {tool_context} 自動化產物目錄"
+        return "temporary", message("ai_tool_folder", lang, folder=tool_context)
     if path.suffix.casefold() in TEMP_SUFFIXES:
-        return "temporary", "AI 產物範圍內的暫存或日誌副檔名"
+        return "temporary", message("ai_temp_suffix", lang)
     if ai_context:
-        return "review", f"位於 {ai_context} 產物目錄"
-    return "review", "檔名包含 AI 工具或生成產物標記"
+        return "review", message("ai_output_folder", lang, folder=ai_context)
+    return "review", message("ai_name_hint", lang)
 
 
-def inspect(root):
+def inspect(root, *, lang="en"):
     root = scan_root(absolute(root))
     matches, issues = [], []
     copies = defaultdict(list)
     counts = Counter()
     if is_excluded(root) or any(private_name(parent) for parent in root.parents):
-        raise ValueError("盤點根目錄受保護")
+        raise ValueError(message("ai_protected_root", lang))
     with directory_fd(root) as fd:
         device = os.fstat(fd).st_dev
     pending = [(root, None, None, None, False)]
@@ -99,7 +104,7 @@ def inspect(root):
                     try:
                         info = entry.stat(follow_symlinks=False)
                     except OSError as error:
-                        issues.append({"path": str(path), "reason": str(error)})
+                        issues.append({"path": str(path), "reason": operation_error_message(error, lang=lang)})
                         continue
                     if info.st_dev != device or info.st_flags & DATALESS:
                         counts["other_device_or_dataless"] += 1
@@ -110,7 +115,7 @@ def inspect(root):
                         pending.append((path, project, tool_context, ai_context, project_uses_ai))
                     elif stat.S_ISREG(info.st_mode):
                         counts["files_examined"] += 1
-                        classification = classify(path, tool_context, ai_context, project_uses_ai)
+                        classification = classify(path, tool_context, ai_context, project_uses_ai, lang=lang)
                         if classification is None:
                             continue
                         category, reason = classification
@@ -126,7 +131,7 @@ def inspect(root):
                     else:
                         counts["links_or_special_files"] += 1
         except OSError as error:
-            issues.append({"path": str(folder), "reason": str(error)})
+            issues.append({"path": str(folder), "reason": operation_error_message(error, lang=lang)})
     duplicate_suspects = [{"project": group, "paths": sorted(paths), "bytes_each": size}
                           for (group, _, _, size), paths in copies.items() if len(paths) > 1]
     matches.sort(key=lambda row: (row["category"], -row["bytes"], row["path"]))
@@ -136,9 +141,12 @@ def inspect(root):
             "possible_copies": duplicate_suspects, "issues": issues}
 
 
-def report(inventory):
-    labels = {"temporary": "可能的暫存與自動化產物", "review": "用途或版本待確認",
-              "keep": "建議保留的規則與交付檔"}
+def report(inventory, *, lang="en"):
+    labels = {
+        "temporary": message("ai_temporary_label", lang),
+        "review": message("ai_review_label", lang),
+        "keep": message("ai_keep_label", lang),
+    }
     root = Path(inventory["root"])
     rows = inventory["matches"]
 
@@ -148,47 +156,48 @@ def report(inventory):
     projects = defaultdict(Counter)
     for row in rows:
         projects[row["project"]][row["category"]] += 1
-    lines = ["# AI 與自動化產物唯讀盤點", "", f"掃描範圍 `{root}`。",
-             f"檢查 {inventory['counts'].get('files_examined', 0):,} 個一般檔案的中繼資料。",
-             "候選根據檔名、目錄及專案標記辨識，需由使用者確認來源和用途。", "",
-             f"共 {len(rows):,} 個候選，分布在 {len(projects):,} 個專案或位置。",
-             f"疑似副本 {len(inventory['possible_copies'])} 組。比對依專案、檔名及大小，內容尚待確認。",
-             f"無法讀取的位置或檔案 {len(inventory['issues'])} 筆。", "",
-             "## 專案與位置前 15 名", ""]
+    lines = [message("ai_report_heading", lang), "", message("ai_scan_root", lang, root=root),
+             message("ai_examined", lang, count=inventory["counts"].get("files_examined", 0)),
+             message("ai_detection_note", lang), "",
+             message("ai_candidate_count", lang, count=len(rows), projects=len(projects)),
+             message("ai_copy_count", lang, count=len(inventory["possible_copies"])),
+             message("ai_issue_count", lang, count=len(inventory["issues"])), "",
+             message("ai_top_projects", lang), ""]
+    separator = "\uff0c" if lang == "zh-Hant" else ", "
     for project, counts in sorted(projects.items(), key=lambda item: (-item[1].total(), item[0]))[:15]:
-        summary = "，".join(f"{labels[key]} {count}" for key, count in sorted(counts.items()))
+        summary = separator.join(f"{labels[key]} {count}" for key, count in sorted(counts.items()))
         lines.append(f"- {relative(project)!r} · {summary}")
     for key, label in labels.items():
         group = [row for row in rows if row["category"] == key]
-        lines.extend(["", f"## {label}（{len(group)}）", ""])
+        heading = f"{label}\uff08{len(group)}\uff09" if lang == "zh-Hant" else f"{label} ({len(group)})"
+        lines.extend(["", f"## {heading}", ""])
         for row in group[:12]:
             modified = datetime.fromtimestamp(row["modified"]).date().isoformat()
             lines.append(f"- {relative(row['path'])!r} · {size_label(row['bytes'])} · {modified} · {row['reason']}")
-    lines.extend(["", "## 疑似副本前 12 組", ""])
+    lines.extend(["", message("ai_top_copies", lang), ""])
     for group in inventory["possible_copies"][:12]:
-        lines.append(f"- 每份 {size_label(group['bytes_each'])}")
+        lines.append(message("group_item_size", lang, size=size_label(group["bytes_each"])))
         lines.extend(f"  - {relative(path)!r}" for path in group["paths"])
-    lines.extend(["", "## 整理方式", "",
-                  "1. 每個專案用固定路徑存放 AI 產物。以 `artifacts/work/` 放比稿與過程，"
-                  "`artifacts/deliverables/` 放核可交付，並明確標記版本或日期。",
-                  "2. 在專案指引或交付清單記載來源、最終輸出路徑和保留理由。每次結案確認交付、"
-                  "素材、腳本及可重現所需的檔案都已就位。",
-                  "3. 可重建的瀏覽器截圖、日誌與測試輸出設獨立路徑和保留期限。"
-                  "先抽查能否重跑，再用清理工具的唯讀報告比對內容，逐項選擇。",
-                  "4. 這份 Markdown 載入部分範例；完整清單、分類依據和略過問題寫在同目錄的 JSON。"])
+    lines.extend(["", message("ai_organization", lang), "",
+                  message("ai_organize_folders", lang),
+                  message("ai_organize_sources", lang),
+                  message("ai_organize_expiry", lang),
+                  message("ai_organize_json", lang)])
     return "\n".join(lines) + "\n"
 
 
 def main():
-    parser = argparse.ArgumentParser(description="唯讀盤點可能的 AI 與自動化產物")
+    parser = argparse.ArgumentParser(description="Inventory possible AI and automation outputs without writing files.")
+    parser.add_argument("--lang", choices=("en", "zh-Hant"))
     parser.add_argument("root", type=Path, nargs="?", default=HOME)
     parser.add_argument("--format", choices=["text", "json"], default="text")
     args = parser.parse_args()
+    lang = cli_lang(args.lang)
     try:
-        result = inspect(args.root)
+        result = inspect(args.root, lang=lang)
     except (OSError, ValueError) as error:
-        parser.exit(1, f"盤點失敗 · {error}\n")
-    print(json.dumps(result, ensure_ascii=True, indent=2) if args.format == "json" else report(result),
+        parser.exit(1, message("ai_inspect_failed", lang, detail=operation_error_message(error, lang=lang)) + "\n")
+    print(json.dumps(result, ensure_ascii=True, indent=2) if args.format == "json" else report(result, lang=lang),
           end="\n" if args.format == "json" else "")
 
 

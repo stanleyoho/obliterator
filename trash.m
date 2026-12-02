@@ -29,7 +29,7 @@ int main(int argc, const char *argv[]) {
         NSURL *destination = nil;
         NSError *error = nil;
         if (!matchesScan(argv[1], &argv[2])) {
-            fputs("檔案已變更，請重新掃描\n", stderr);
+            fputs("changed\n", stderr);
             return 1;
         }
         if (![manager trashItemAtURL:source resultingItemURL:&destination error:&error]) {
