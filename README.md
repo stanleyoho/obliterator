@@ -96,7 +96,7 @@ You can remove permissions you granted in **System Settings → Privacy & Securi
 
 The folder is private to you: before every move or restore, Obliterator checks it and sets it to mode `0700` if it is wider. The history file is set to `0600` each time it is written; reading it does not change its permissions. If the folder is a symbolic link, is not a folder, or is owned by someone else, the app shows that the history folder is not safe, refuses to move or restore files, and does not write history. Scanning still works because it does not use the history folder.
 
-The app and the command-line tool use a lock file in your per-user Darwin temporary folder (not affected by `TMPDIR`) so that two Trash operations do not run at once. If that folder cannot be found, they refuse to move files.
+The app and the command-line tool use a lock file in your per-user Darwin temporary folder (not affected by `TMPDIR`) so that two Trash operations do not run at once. If that folder cannot be found, they refuse to move or restore files.
 
 **Limits of the safety checks.** Before moving a file, Obliterator checks that it still matches the scan. It then asks macOS to move the file by path. Between the check and the move, another program could still replace the file at that path. After the move, Obliterator verifies the identity of the item macOS put in the Trash:
 
@@ -123,10 +123,10 @@ Run the command-line tool from the repository root with Python 3.11 or later. Ad
 python3 cleaner.py scan
 python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
 R="$(mktemp -d)/downloads-audit.json"
-python3 cleaner.py scan --format json > "$R"
+(umask 077 && python3 cleaner.py scan --format json > "$R")
 ```
 
-Without a folder, `scan` checks `~/Downloads`. `--protect` marks a folder that must never be offered for cleanup. The JSON report lists your file paths, so the example saves it in a new folder from `mktemp -d`, which only you can read. Use the same `"$R"` in the same Terminal session for `trash` below.
+Without a folder, `scan` checks `~/Downloads`. `--protect` marks a folder that must never be offered for cleanup. The JSON report lists your file paths, so the example saves it in a new folder from `mktemp -d` and writes it under `umask 077` in a subshell: only you can read the folder and the report. Use the same `"$R"` in the same Terminal session for `trash` below.
 
 The report lists logical sizes, the largest files, installers older than 90 days, archives and duplicate groups. Duplicates are compared by SHA-256, extended attributes, permissions, owner, group, BSD flags and ACLs; items with the same content but different attributes are listed separately. Hard links, symbolic links, packages, protected folders and cloud files that are not downloaded are not offered for duplicate cleanup. Items that cannot be read or that changed during the scan are listed as issues, and `scan` then exits with status `1`.
 
@@ -138,9 +138,9 @@ The command-line `scan` does not apply the app's exclusions for private AI-relat
 python3 cleaner.py trash "$HOME/Downloads/checked-copy.zip" --report "$R"
 ```
 
-Use the same JSON report for one cleanup round. The tool shows the file size and the copy that will remain, checks the content and attributes again, and asks you to type `TRASH` in an interactive terminal. A file in a duplicate group moves only if another verifiable copy remains. For another round, scan again to get a new report.
+Use the same JSON report for one cleanup round. The tool checks that the file is still the same file as in the report, shows its size, and asks you to type `TRASH` in an interactive terminal. For a file in a duplicate group, it also checks the content and attributes again and shows the copy that will remain; the file moves only if another verifiable copy remains. For another round, scan again to get a new report.
 
-If you have checked that an archive, old installer or large file (250 MiB or more) listed in the report can go, add `--candidate`. Check what the file is used for first.
+If you have checked that an archive, old installer or large file (250 MiB or more) listed in the report can go, add `--candidate`. Such a file may be your only copy: the tool only confirms it is the same file as at scan time (it does not recompute the content) and tells you that no copy will remain. Check what the file is used for first.
 
 Moving files to the Trash works only on the volume that holds your home folder.
 
@@ -176,7 +176,7 @@ python3 ai_audit.py ~/Projects --format json
 
 ## Build from source
 
-Building needs an Apple silicon (arm64) Mac with macOS 14 or later and the Apple Command Line Tools (`clang` and `swiftc`), which also come with Xcode.
+Building needs an Apple silicon (arm64) Mac with macOS 14 or later and a Swift 6 toolchain with `clang` (Xcode or the Apple Command Line Tools). Check with `swiftc --version`; it must report Swift 6 or later.
 
 ```zsh
 ./build-app.sh

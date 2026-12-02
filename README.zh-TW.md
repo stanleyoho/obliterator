@@ -96,7 +96,7 @@ xattr -dr com.apple.quarantine /Applications/Obliterator.app
 
 這個資料夾只有你能存取：每次移動或還原前，Obliterator 會檢查它，權限過寬時收緊成 `0700`。紀錄檔每次寫入時設成 `0600`，讀取時不改權限。如果資料夾是符號連結、不是資料夾，或擁有者不是你，App 會提示操作紀錄資料夾不安全，拒絕移動與還原，也不寫入紀錄。掃描照常可用，因為掃描不使用操作紀錄資料夾。
 
-App 和命令列工具都在你這個使用者的 Darwin 暫存目錄放一個鎖檔（不受 `TMPDIR` 影響），避免兩個垃圾桶操作同時進行。找不到這個目錄時，會拒絕移動檔案。
+App 和命令列工具都在你這個使用者的 Darwin 暫存目錄放一個鎖檔（不受 `TMPDIR` 影響），避免兩個垃圾桶操作同時進行。找不到這個目錄時，會拒絕移動或還原檔案。
 
 **安全檢查的限制**：移動檔案前，Obliterator 會確認檔案仍和掃描結果相符，再請 macOS 依路徑移動。在檢查和移動之間，其他程式仍可能替換那個路徑上的檔案。移動之後，Obliterator 會驗證 macOS 放進垃圾桶的項目身分：
 
@@ -123,10 +123,10 @@ App 和命令列工具都在你這個使用者的 Darwin 暫存目錄放一個�
 python3 cleaner.py scan
 python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
 R="$(mktemp -d)/downloads-audit.json"
-python3 cleaner.py scan --format json > "$R"
+(umask 077 && python3 cleaner.py scan --format json > "$R")
 ```
 
-沒有指定資料夾時，`scan` 掃描 `~/Downloads`。`--protect` 指定永遠不列入清理的資料夾。JSON 報告會列出你的檔案路徑，所以範例把它存在 `mktemp -d` 建立的新資料夾，只有你能讀。在同一個終端機視窗裡，下方的 `trash` 沿用同一個 `"$R"`。
+沒有指定資料夾時，`scan` 掃描 `~/Downloads`。`--protect` 指定永遠不列入清理的資料夾。JSON 報告會列出你的檔案路徑，所以範例把它存在 `mktemp -d` 建立的新資料夾，並在子 shell 裡套用 `umask 077` 寫入：資料夾和報告都只有你能讀。在同一個終端機視窗裡，下方的 `trash` 沿用同一個 `"$R"`。
 
 報告列出邏輯容量、最大檔案、超過 90 天的安裝檔、壓縮檔及重複群組。重複比對涵蓋 SHA-256、延伸屬性、權限、擁有者、群組、BSD flags 及 ACL；內容相同但屬性不同的項目另外列出。硬連結、符號連結、封裝資料夾、受保護目錄和雲端未下載的項目不列入重複清理。掃描時無法讀取或有變更的項目會列為問題，此時 `scan` 的回傳碼是 `1`。
 
@@ -138,9 +138,9 @@ python3 cleaner.py scan --format json > "$R"
 python3 cleaner.py trash "$HOME/Downloads/checked-copy.zip" --report "$R"
 ```
 
-同一輪清理請沿用同一份 JSON 報告。工具會顯示檔案大小和會保留的副本，重新核對內容及屬性，並要求在互動式終端機輸入 `TRASH`。屬於重複群組的檔案，要有另一份可驗證的副本才會移動。下一輪請重新掃描，取得新的報告。
+同一輪清理請沿用同一份 JSON 報告。工具會確認檔案仍是報告裡的同一個檔案、顯示檔案大小，並要求在互動式終端機輸入 `TRASH`。屬於重複群組的檔案，還會重新核對內容及屬性並顯示會保留的副本，要有另一份可驗證的副本才會移動。下一輪請重新掃描，取得新的報告。
 
-如果你已確認報告列出的壓縮檔、舊安裝檔或大型檔案（250 MiB 以上）可以移動，加上 `--candidate`。請先核對檔案的實際用途。
+如果你已確認報告列出的壓縮檔、舊安裝檔或大型檔案（250 MiB 以上）可以移動，加上 `--candidate`。這類檔案可能是唯一一份：工具只確認它和掃描時是同一個檔案（不重算內容），並提示沒有可保留的副本。請先核對檔案的實際用途。
 
 垃圾桶操作只限家目錄所在的磁碟區。
 
@@ -176,7 +176,7 @@ python3 ai_audit.py ~/Projects --format json
 
 ## 從原始碼建置
 
-建置需要搭載 Apple 晶片（arm64）、macOS 14 以上的 Mac，以及 Apple Command Line Tools（`clang` 與 `swiftc`，Xcode 也有附）。
+建置需要搭載 Apple 晶片（arm64）、macOS 14 以上的 Mac，以及支援 Swift 6 的工具鏈和 `clang`（Xcode 或 Apple Command Line Tools）。可用 `swiftc --version` 確認，版本要是 Swift 6 以上。
 
 ```zsh
 ./build-app.sh

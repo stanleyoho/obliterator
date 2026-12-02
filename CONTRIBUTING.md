@@ -4,7 +4,7 @@ Issues and pull requests are welcome.
 
 ## Build and test
 
-Requires an Apple silicon (arm64) Mac with macOS 14 or later, the Apple Command Line Tools (`clang` and `swiftc`) and Python 3.11 or later. The `/usr/bin/python3` that ships with macOS (3.9) is too old for the tests.
+Requires an Apple silicon (arm64) Mac with macOS 14 or later, a Swift 6 toolchain with `clang` (Xcode or the Apple Command Line Tools; check with `swiftc --version`, it must report Swift 6 or later) and Python 3.11 or later. The `/usr/bin/python3` that ships with macOS (3.9) is too old for the tests.
 
 Run everything (build, Python tests, the 7 Swift test programs, localization checks and release script self-tests) with:
 
