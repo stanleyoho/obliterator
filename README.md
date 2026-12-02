@@ -1,76 +1,211 @@
 # Obliterator
 
-從原始碼執行 CLI（`python3 cleaner.py …`）需要 macOS 和 Python 3.11 以上。垃圾桶操作另需 Apple Command Line Tools 的 `clang`，以及終端機能讀取使用者垃圾桶。掃描不需額外套件。
+English | [繁體中文](README.zh-TW.md)
 
-在工作區根目錄執行。
+Obliterator is a macOS app that finds files you may no longer need (duplicates, large files, old installers, archives, AI and automation artifacts) and moves the ones you pick to the Trash, where you can restore them. It also has a LINE for Mac health check. It never deletes files directly.
 
-## 開啟 Mac App
+> [!NOTE]
+> Release builds are ad-hoc signed and **not notarized** by Apple, so macOS may block the first launch. See [First launch](#first-launch).
 
-開啟同目錄下 `dist/Obliterator.app`，即可在視窗選擇資料夾、掃描、篩選和勾選。掃描後，先用底部的「檢視待清理項目」核對選取內容，確認後才會移到垃圾桶。操作紀錄可個別還原，若原路徑已有檔案會保留兩邊。垃圾桶往返需要 macOS 允許 App 存取使用者垃圾桶。
+## Download
 
-Obliterator 需要搭載 Apple 晶片（arm64）且執行 macOS 14 以上的 Mac。App 已內含掃描引擎所需的 Python。
+1. Go to the [latest release](https://github.com/stanleyoho/obliterator/releases/latest) and download `Obliterator-<version>.dmg`, for example `Obliterator-1.0.0.dmg`.
+2. Open the DMG and drag Obliterator to **Applications**.
+3. Do the one-time steps in [First launch](#first-launch).
 
-從原始碼建置 App 時，在本目錄執行 `./build-app.sh`。建置只支援 arm64，第一次建置需連網下載約 25 MB 的 Python runtime。預設快取為 `~/Library/Caches/obliterator-build`，可用 `OBLITERATOR_RUNTIME_CACHE` 指定其他目錄，或用 `OBLITERATOR_RUNTIME_URL` 指定下載網址。每次建置都會驗證 runtime 的 SHA-256。
-
-AI 產物可從側欄檢視。一般可重建的測試產物可選取。瀏覽器隱藏目錄中的 Playwright 暫存和待確認的 AI 產物為唯讀，原始碼、指引、交付候選、憑證和瀏覽器登入資料受保護。App 列出的大小是檔案大小，實際空間回收仍取決於磁碟和垃圾桶狀態。
-
-## 預覽
+To check the download, put the `.sha256` file from the same release next to the DMG and run:
 
 ```zsh
-python3 mac-file-cleaner/cleaner.py scan
-python3 mac-file-cleaner/cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
+cd ~/Downloads
+shasum -a 256 -c Obliterator-1.0.0.dmg.sha256
+```
+
+It prints `Obliterator-1.0.0.dmg: OK` when the file is intact. Replace `1.0.0` with the version you downloaded.
+
+Releases tagged `-rc` (for example `v1.0.0-rc.1`) are pre-release test builds. Normal users should take the latest release.
+
+Obliterator runs only on Macs with Apple silicon (arm64) and macOS 14 or later. See [Requirements](#requirements).
+
+## First launch
+
+Obliterator is ad-hoc signed and **not notarized** by Apple, so macOS may warn you the first time you open it. This is expected for an app that is not notarized; it is not a sign of a bad download. The steps below follow Apple's guide, [Open a Mac app from an unknown developer](https://support.apple.com/en-us/102445). They have not yet been fully tested on a clean Mac for this project, so the exact dialogs may differ.
+
+**macOS 15 and later**
+
+1. Open Obliterator from Applications. When macOS warns that it cannot verify the app, click **Done**, not **Move to Trash**.
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to Obliterator.
+3. Confirm with your password or Touch ID, then click **Open**.
+
+**macOS 14**
+
+Control-click Obliterator in Applications, choose **Open**, then click **Open** again.
+
+**If neither works** (for example macOS says "Obliterator is damaged and can't be opened"), clear the quarantine flag in Terminal:
+
+```zsh
+xattr -dr com.apple.quarantine /Applications/Obliterator.app
+```
+
+Only run this on an app you downloaded from this project's [Releases page](https://github.com/stanleyoho/obliterator/releases/latest). It turns off a macOS safety check for that app.
+
+## Requirements
+
+- A Mac with Apple silicon (arm64). Intel Macs are not supported.
+- macOS 14 or later.
+- The app includes the Python it needs. You do not need to install Python to use the app.
+- Running the command-line tool from source needs Python 3.11 or later. The `/usr/bin/python3` that ships with macOS (3.9) is too old. Moving files to the Trash from the command line also needs `clang` from the Apple Command Line Tools.
+
+## Using Obliterator
+
+1. Click **Choose Folders…** to pick the folders to scan (the default is your Downloads folder), then click **Start Scan**. Scanning only reads files.
+2. Browse the categories in the sidebar: **All Items**, **Duplicate Files**, **Large Files**, **Old Installers**, **Archives**, **AI & Automation** and **Protected Items**. Search, filter by size or date, and sort.
+3. Tick the items you want to clean up.
+4. Click **Review Cleanup List** to check what you ticked. Nothing moves until you click **Move to Trash** there. Files are checked again before they move.
+5. Open **History** to restore any moved item one by one. If a file already exists at the original path, both files are kept.
+
+What the categories mean:
+
+- **Large Files**: files of 250 MiB or more.
+- **Old Installers**: installers at least 90 days old.
+- **Duplicate Files**: files with the same content. Each group must keep at least one verifiable copy; use **Keep This One** to choose which. Files with the same content but different attributes (extended attributes, permissions, owner, group, BSD flags or ACLs) are listed separately. Hard links, symbolic links, packages, protected folders and cloud files that are not downloaded are not offered for duplicate cleanup.
+- **AI & Automation**: rebuildable test artifacts can be selected. Playwright temporary files in browser hidden folders and AI artifacts that need a check are read-only. Source code, instructions, delivery candidates, credentials and browser sign-in data are protected.
+
+Sizes shown are logical file sizes. How much space you actually get back depends on APFS shared blocks, hard links and whether you empty the Trash.
+
+**Language.** The interface follows your macOS language: Traditional Chinese when it is your first preferred language for the app, English for every other language.
+
+## Permissions
+
+- macOS may ask whether Obliterator can access folders such as Downloads, Documents and Desktop the first time you scan them. Allow it for the folders you want to scan.
+- Moving to and restoring from the Trash needs access to your Trash.
+- The LINE folder sizes need **Full Disk Access**. See [LINE optimization](#line-optimization).
+- After you update Obliterator (replace the app), macOS may ask for these permissions again, because the app is ad-hoc signed. This has not been verified.
+
+You can remove permissions you granted in **System Settings → Privacy & Security**.
+
+## Data and privacy
+
+**No network.** The app and its scan engine do not connect to the internet by themselves. There is no account and no telemetry. The only web address in the app is a link to LINE's help page, which opens in your browser only if you click it.
+
+**What a scan reads.** Scanning reads file metadata (names, sizes, dates, attributes). To find duplicates it also reads file contents to compute SHA-256 hashes. Results stay on your Mac.
+
+**What Obliterator writes.** To let you restore files, Obliterator keeps a history in `~/Library/Application Support/MacFileCleaner/`:
+
+- `trash-receipts.json`: for each moved item, its original path, its path in the Trash and identity details used to check that the right file is restored.
+- `Receipts/`: backup receipts used to rebuild the history if the main file cannot be read.
+
+The folder is private to you (mode `0700`) and the files are `0600`. If they already exist with wider permissions, Obliterator tightens them. If the folder is a symbolic link, is not a folder, or is owned by someone else, the app refuses to use it, shows that the history folder is not safe, and does not start the scan engine or write history.
+
+The app and the command-line tool use a lock file in your per-user Darwin temporary folder (not affected by `TMPDIR`) so that two Trash operations do not run at once. If that folder cannot be found, they refuse to move files.
+
+**Limits of the safety checks.** Before moving a file, Obliterator checks that it still matches the scan. It then asks macOS to move the file by path. Between the check and the move, another program could still replace the file at that path. After the move, Obliterator verifies the identity of the item macOS put in the Trash:
+
+- If an item moved but there is no verifiable receipt, Obliterator tells you to restore it from the Trash in Finder.
+- If the move was verified but the copy you chose to keep has disappeared, changed or cannot be checked again, the app shows a warning and keeps the receipt so you can restore from History.
+
+To delete this data, see [Uninstall](#uninstall).
+
+## Uninstall
+
+1. Quit Obliterator.
+2. Delete `/Applications/Obliterator.app`.
+3. Delete its history folder, `~/Library/Application Support/MacFileCleaner/`. You lose the restore records; files already in the Trash are not affected.
+4. Optionally, remove the permissions you granted in **System Settings → Privacy & Security**.
+5. If you built from source, you can also delete `~/Library/Caches/obliterator-build`.
+
+## Command line
+
+Run the command-line tool from the repository root with Python 3.11 or later. Add `--lang en` or `--lang zh-Hant` before the command to choose the message language. Without it, the tool uses the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set: Traditional Chinese for `zh_TW`, `zh_HK`, `zh_MO` or `zh-Hant`, otherwise English.
+
+### Scan
+
+```zsh
+python3 cleaner.py scan
+python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
 umask 077
-python3 mac-file-cleaner/cleaner.py scan --format json > downloads-audit.json
+python3 cleaner.py scan --format json > downloads-audit.json
 ```
 
-報告列出邏輯容量、最大檔案、已超過 90 天的安裝檔、壓縮檔及重複群組。重複比對涵蓋 SHA-256、延伸屬性、權限、擁有者、群組、BSD flags 及存取控制清單（ACL）。內容相同但屬性不同的項目會在報告裡另外標示。硬連結、符號連結、封裝資料夾、受保護目錄和雲端未下載項目不列入重複清理。
+Without a folder, `scan` checks `~/Downloads`. `--protect` marks a folder that must never be offered for cleanup. Run `umask 077` before saving a JSON report so that only you can read it, because it lists your file paths.
 
-容量為檔案的邏輯大小。APFS 共用區塊、硬連結與垃圾桶會影響實際可用空間。掃描遇到無法存取或有變更的項目時會列出問題。
+The report lists logical sizes, the largest files, installers older than 90 days, archives and duplicate groups. Duplicates are compared by SHA-256, extended attributes, permissions, owner, group, BSD flags and ACLs; items with the same content but different attributes are listed separately. Hard links, symbolic links, packages, protected folders and cloud files that are not downloaded are not offered for duplicate cleanup. Items that cannot be read or that changed during the scan are listed as issues, and `scan` then exits with status `1`.
 
-## 將選中的檔案移到垃圾桶
+The command-line `scan` does not apply the app's exclusions for private AI-related paths. Nothing moves unless you name each file and type `TRASH`.
+
+### Move a file to the Trash
 
 ```zsh
-python3 mac-file-cleaner/cleaner.py trash "$HOME/Downloads/已核對的副本.zip" --report downloads-audit.json
+python3 cleaner.py trash "$HOME/Downloads/checked-copy.zip" --report downloads-audit.json
 ```
 
-同一輪清理請沿用同一份 JSON 報告。工具會顯示檔案大小和可保留的副本，重新核對內容及屬性，並要求在互動式終端機輸入 `TRASH`。若報告指出檔案屬於重複群組，至少要有一份可驗證的其他副本，才允許移動。另一輪掃描會依當時仍存在的檔案建立新報告。
+Use the same JSON report for one cleanup round. The tool shows the file size and the copy that will remain, checks the content and attributes again, and asks you to type `TRASH` in an interactive terminal. A file in a duplicate group moves only if another verifiable copy remains. For another round, scan again to get a new report.
 
-若你已確認一個報告列出的壓縮檔、舊安裝檔或大型檔案可移動，可額外指定 `--candidate`。請先核對實際用途。大型檔案的門檻為 250 MiB。
+If you have checked that an archive, old installer or large file (250 MiB or more) listed in the report can go, add `--candidate`. Check what the file is used for first.
 
-移動成功後請保留終端機印出的還原指令。清空垃圾桶前，可用該指令移回原路徑。如果原路徑已有檔案，工具會拒絕覆寫。垃圾桶操作限家目錄所在磁碟區。
+Moving files to the Trash works only on the volume that holds your home folder.
 
-## 測試
+### Restore
+
+After a move, the tool prints a restore command (`python3 cleaner.py restore '<receipt>'`). Keep it. Until you empty the Trash, run it to move the file back to its original path. If a file already exists at the original path, the tool refuses to overwrite it.
+
+### Exit status 3
+
+`trash` exits with status `3` when the file was moved but needs your attention:
+
+- The copy you chose to keep could not be verified. The tool prints the restore command and a warning on stderr; use the command if you want the file back.
+- macOS moved the file but there is no verifiable receipt. Restore it from the Trash in Finder.
+
+### AI and automation artifacts
 
 ```zsh
-python3 -B -m unittest discover -s mac-file-cleaner -v
+python3 ai_audit.py ~/Projects
+python3 ai_audit.py ~/Projects --format json
 ```
 
-## 盤點 AI 與自動化產物
+`ai_audit.py` reads only file metadata and folder markers. Known automation artifact folders are included; credentials, backups, sync locations, app bundles and most hidden folders are skipped. Duplicate candidates are matched by project, name and size, so check their content with a normal scan. This command only gives suggestions; it moves nothing. It also accepts `--lang en|zh-Hant`.
+
+## LINE optimization
+
+**App Optimization → LINE** in the sidebar helps when switching chats in LINE for Mac becomes slow. Background and sources: [docs/research/line-lag.md](docs/research/line-lag.md).
+
+- **Health Check (read-only)**: shows LINE uptime, memory and compressed memory, plus the Mac's physical memory, swap used, memory pressure and free space on the home disk. If compressed memory cannot be read, it shows **Unavailable** instead of 0.
+- **Restart recommendation**: shown when (uptime is at least 72 hours and compressed memory ÷ memory is at least 0.5) or memory pressure is Warning or above. These thresholds come from an unverified hypothesis in the research report; it is not confirmed that restarting reduces lag.
+- **Restart LINE**: after you confirm, LINE quits normally (same as ⌘Q). Obliterator waits up to 20 seconds; if LINE has not quit, it stops there and never forces LINE to quit or reopens it. Once LINE has quit, Obliterator opens it again and shows memory and compressed memory before and after. Do not restart during a call or file transfer.
+- **Clear the LINE cache**: shows only LINE's own steps (Settings → Data → Cache Data → Delete). Obliterator never deletes, moves or changes any LINE file, and never touches chat history.
+- **LINE Folder Sizes (read-only)**: lists the sizes of LINE's folders in `~/Library/Containers` and `~/Library/Group Containers`. macOS protects LINE's containers: without permission a folder shows **No permission; size unknown**, and a folder that cannot be read for another reason shows **Unreadable; size unknown**. To see sizes, allow Obliterator under **System Settings → Privacy & Security → Full Disk Access**, then reopen Obliterator. After an update you may need to grant it again (ad-hoc signature; not verified). When some items cannot be read, the size is marked incomplete.
+
+## Build from source
+
+Building needs an Apple silicon (arm64) Mac with macOS 14 or later and the Apple Command Line Tools (`clang` and `swiftc`), which also come with Xcode.
 
 ```zsh
-python3 mac-file-cleaner/ai_audit.py /Users/<user>
-python3 mac-file-cleaner/ai_audit.py /你的/專案路徑 --format json
+./build-app.sh
 ```
 
-只讀取檔案中繼資料和目錄標記。已知自動化產物目錄會列入盤點，憑證、備份、同步位置、應用程式套件和大多數隱藏資料夾會略過。重複候選依專案、名稱和大小辨識，內容仍需用一般掃描比對。這個指令只提供整理建議。
+This builds `dist/Obliterator.app`. Options: `--version X.Y.Z` (or `X.Y.Z-rc.N`) and `--build N`.
 
-## LINE 優化
+The first build downloads a Python runtime of about 25 MB and checks its SHA-256 on every build. The download is cached in `~/Library/Caches/obliterator-build`. Set `OBLITERATOR_RUNTIME_CACHE` to use another cache folder, or `OBLITERATOR_RUNTIME_URL` to download from another address.
 
-Obliterator 側欄的「App 優化 → LINE」專門處理 LINE for Mac 切換聊天室卡頓。背景與依據見 `docs/research/line-lag.md`。
-
-- **健檢（唯讀）**：顯示 LINE 執行時間、記憶體、壓縮量，以及整機的實體記憶體、swap、記憶體壓力與家目錄磁碟剩餘。壓縮量讀不到時顯示「無法讀取」，不會當成 0。
-- **建議重開**：（執行時間 ≥ 72 小時且壓縮量 ÷ 記憶體 ≥ 0.5）或記憶體壓力為警告以上。這些門檻來自研究報告的待驗證假說，尚未證實重開能改善卡頓。
-- **重新啟動 LINE**：確認後讓 LINE 正常結束（等同 ⌘Q），最多等 20 秒；沒結束就停止，不會強制結束，也不會重開。結束後重新開啟 LINE，並顯示重開前後的記憶體與壓縮量。通話或傳送檔案中請勿使用。
-- **清快取**：只顯示 LINE 內建的操作說明（設定 → 資料 → 快取資料 → 刪除）。Obliterator 不刪除、搬移或修改 LINE 的任何檔案，也不碰聊天記錄。
-- **資料夾容量（唯讀）**：列出 `~/Library/Containers` 與 `~/Library/Group Containers` 內 LINE 的資料夾大小。LINE 的容器受 macOS 保護，沒授權時顯示「無權限，大小未知」。到系統設定「隱私權與安全性 → 完全取用磁碟」允許 Obliterator，授權後要重開 Obliterator；重新打包後可能要重新授權（ad-hoc 簽章，未驗證）。有項目讀不到時，大小會標「不完整」。
-
-測試：
+To build the release DMG and its `.sha256` file in `dist/`:
 
 ```zsh
-T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/LineOptimizer.swift app/tests/LineTests.swift -o "$T/ob-line-tests" && "$T/ob-line-tests"
-T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/HistoryTests.swift -o "$T/ob-history-tests" && "$T/ob-history-tests"
-T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/EnginePrivacyTests.swift -o "$T/ob-privacy-tests" && "$T/ob-privacy-tests"
-T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/LocalizationTests.swift -o "$T/ob-localization-tests" && "$T/ob-localization-tests"
-python3 -B app/tests/check_localization.py
-python3 -B app/tests/check_localization_selftest.py
+scripts/package.sh --version 1.0.0
 ```
+
+Do not run two packaging runs at the same time.
+
+## Tests
+
+Run every check (build, Python tests, Swift test programs, localization checks and release script self-tests):
+
+```zsh
+scripts/ci.sh
+```
+
+The individual commands are listed in [CONTRIBUTING.md](CONTRIBUTING.md#build-and-test).
+
+## License
+
+[MIT](LICENSE). The app includes a Python runtime under its own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+To report a security problem, see [SECURITY.md](SECURITY.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
