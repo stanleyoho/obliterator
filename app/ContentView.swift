@@ -62,7 +62,7 @@ struct ContentView: View {
                 ForEach(FileCategory.auditCases) { item in
                     let count = item == .all ? model.selection.rows.count : counts[item.rawValue, default: 0]
                     HStack(spacing: 7) {
-                        Label(item.title, systemImage: item.icon)
+                        Label(item.sidebarTitle, systemImage: item.icon)
                         Spacer(minLength: 5)
                         if model.snapshot != nil {
                             Text(count.formatted())
@@ -839,6 +839,11 @@ private enum FileCategory: String, CaseIterable, Identifiable {
         case .history: String(localized: "History")
         case .line: "LINE"
         }
+    }
+
+    /// Sidebar is narrow (about 200 pt): the AI category uses a shorter English label there.
+    var sidebarTitle: String {
+        self == .ai ? String(localized: "AI & Automation") : title
     }
 
     var icon: String {

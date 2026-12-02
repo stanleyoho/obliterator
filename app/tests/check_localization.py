@@ -22,13 +22,17 @@ import plistlib
 import re
 import sys
 
-CALLS = [
+FUNCTION_CALLS = [
     r"Text", r"Label", r"Button", r"Section", r"Picker", r"TextField", r"Menu", r"Toggle",
     r"ContentUnavailableView", r"Window", r"infoField", r"infoRow",
-    r"\.help", r"\.accessibilityLabel", r"\.navigationTitle", r"\.alert", r"\.confirmationDialog",
     r"String\s*\(\s*localized:",
 ]
-CALL_RE = re.compile(r"(?<![\w])(?:" + "|".join(CALLS) + r")\s*\(?\s*(?=\")") 
+MEMBER_CALLS = [r"help", r"accessibilityLabel", r"navigationTitle", r"alert", r"confirmationDialog"]
+# Functions need an identifier boundary before the name; member calls start at the dot,
+# whatever precedes it (self.help, view.accessibilityLabel, a closing parenthesis...).
+CALL_RE = re.compile(
+    r"(?:(?<!\w)(?:" + "|".join(FUNCTION_CALLS) + r")|\.(?:" + "|".join(MEMBER_CALLS) + r"))"
+    r"\s*\(?\s*(?=\")")
 
 # Interpolation type inference. Each rule is (regex on the expression, why).
 STRING_RULES = [
@@ -198,9 +202,17 @@ def read_strings(path, problems):
     return table
 
 
+SPEC_RE = re.compile(r"%(?:(\d+)\$)?(lld|ld|lu|llu|lf|d|u|f|@)")
+
+
 def specs(value):
-    found = re.findall(r"%(?:\d+\$)?(lld|@|d|ld)", value)
-    return collections.Counter("%lld" if s in ("lld", "d", "ld") else "%@" for s in found)
+    """Map argument position -> full format specifier. Unnumbered specifiers count in order;
+    '%2$lld' sits at position 2. Specifiers of different types are never interchangeable."""
+    result, index = {}, 0
+    for position, kind in SPEC_RE.findall(value.replace("%%", "")):
+        index += 1
+        result[int(position) if position else index] = "%" + kind
+    return result
 
 
 def main():
