@@ -37,16 +37,16 @@ def new_row(path, size, modified):
             "categories": [], "selectable": False}
 
 
-def annotate(row, category, reason, selectable=False):
+def annotate(row, category, reason, lang, *, selectable=False):
     if category not in row["categories"]:
         row["categories"].append(category)
     if reason:
-        row["reason"] = f"{row['reason']} · {reason}" if row["reason"] else reason
+        row["reason"] = message("reason_separator", lang).join(filter(None, (row["reason"], reason)))
     row["selectable"] |= selectable
 
 
-def protect(row, reason):
-    annotate(row, "protected", reason)
+def protect(row, reason, lang):
+    annotate(row, "protected", reason, lang)
     row["selectable"] = False
 
 
@@ -68,18 +68,18 @@ def scan_request(request):
 
     for key, (category, reason_key) in CANDIDATE_CATEGORIES.items():
         for file in audit[key]:
-            annotate(row_for(file["path"]), category, message(reason_key, lang), True)
+            annotate(row_for(file["path"]), category, message(reason_key, lang), lang, selectable=True)
     for group in audit["duplicates"]:
         group_id = ":".join(group["fingerprint"])
         for path in group["paths"]:
             row = row_for(path)
             row["group"] = group_id
-            annotate(row, "duplicate", message("duplicate_reason", lang), True)
+            annotate(row, "duplicate", message("duplicate_reason", lang), lang, selectable=True)
     for group in audit["metadata_variants"]:
         for path in group["paths"]:
             row = row_for(path)
             if "duplicate" not in row["categories"]:
-                protect(row, message("metadata_reason", lang))
+                protect(row, message("metadata_reason", lang), lang)
 
     ai_temporary = set()
     issues = list(audit["issues"])
@@ -98,13 +98,13 @@ def scan_request(request):
             if path not in rows:
                 rows[path] = new_row(path, match["bytes"], match["modified"])
             row = rows[path]
-            annotate(row, "ai", match["reason"])
+            annotate(row, "ai", match["reason"], lang)
             if match["category"] == "keep":
-                protect(row, message("keep_project_asset", lang))
+                protect(row, message("keep_project_asset", lang), lang)
             elif match["category"] == "review":
-                protect(row, message("review_file_purpose", lang))
+                protect(row, message("review_file_purpose", lang), lang)
             elif path not in audit["files"]:
-                protect(row, message("protected_or_skipped_folder", lang))
+                protect(row, message("protected_or_skipped_folder", lang), lang)
             elif "protected" not in row["categories"]:
                 row["selectable"] = True
                 ai_temporary.add(path)
@@ -115,19 +115,20 @@ def scan_request(request):
             continue
         info = audit["files"][path]["identity"]
         if info[6] != 1:
-            protect(row, message("row_hard_link", lang))
+            protect(row, message("row_hard_link", lang), lang)
         elif info[0] != home_device:
-            protect(row, message("row_other_volume", lang))
+            protect(row, message("row_other_volume", lang), lang)
 
     warnings = []
     if issues:
         warnings = [message("scan_read_only", lang)]
-        warnings.extend(f"{item['path']} · {item['reason']}" for item in issues[:12])
+        warnings.extend(message("warning_item", lang, path=item["path"], reason=item["reason"])
+                        for item in issues[:12])
         if len(issues) > 12:
             warnings.append(message("more_scan_issues", lang, count=len(issues) - 12))
         for row in rows.values():
             if row["selectable"]:
-                protect(row, message("scan_incomplete", lang))
+                protect(row, message("scan_incomplete", lang), lang)
 
     snapshot_audit = {key: audit[key] for key in ("roots", "protected", "duplicates",
                                                  "metadata_variants", *CANDIDATE_CATEGORIES)}
@@ -183,6 +184,7 @@ def update_receipt_backup(receipt, *, remove=False, lang="en"):
 def backup_warning(key, text, error, lang):
     fallback = message("backup_check_access", lang)
     detail = cleaner.operation_error_message(error, fallback=fallback, lang=lang)
+    # The Traditional Chinese template adds a full stop, so remove any existing one.
     return message(key, lang, result=text.removesuffix("\u3002"), detail=detail)
 
 

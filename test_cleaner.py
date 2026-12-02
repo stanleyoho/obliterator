@@ -91,14 +91,25 @@ class MessageTests(unittest.TestCase):
         self.assertTrue(hasattr(cleaner, "EN") and hasattr(cleaner, "ZH_HANT"))
         self.assertTrue(cleaner.EN)
         self.assertEqual(cleaner.EN.keys(), cleaner.ZH_HANT.keys())
+        # Formatting-only templates can use punctuation or spaces without any translated words.
+        formatting_only = {
+            "reason_separator": (" ", " · "),
+            "warning_item": ("{path}: {reason}", "{path} · {reason}"),
+            "list_separator": (", ", "，"),
+            "root_separator": (", ", "、"),
+            "ai_group_heading": ("## {label} ({count})", "## {label}（{count}）"),
+        }
         formatter = Formatter()
         for key, english in cleaner.EN.items():
             with self.subTest(key=key):
                 chinese = cleaner.ZH_HANT[key]
                 self.assertRegex(key, r"^[a-z][a-z0-9_]*$")
-                self.assertTrue(english.strip() and chinese.strip())
                 self.assertNotRegex(english, HAN)
-                self.assertRegex(chinese, HAN)
+                if key in formatting_only:
+                    self.assertEqual((english, chinese), formatting_only[key])
+                else:
+                    self.assertTrue(english.strip() and chinese.strip())
+                    self.assertRegex(chinese, HAN)
                 fields = [{name for _, name, _, _ in formatter.parse(template) if name is not None}
                           for template in (english, chinese)]
                 self.assertEqual(*fields)
@@ -107,10 +118,17 @@ class MessageTests(unittest.TestCase):
 
     def test_message_arguments_are_verbatim(self):
         self.assertTrue(callable(getattr(cleaner, "message", None)))
-        path = "/example/{0}-{name}-%s-}.zip"
-        for lang in ("en", "zh-Hant"):
-            with self.subTest(lang=lang):
-                self.assertIn(path, cleaner.message("restored_path", lang, path=path))
+        formatter = Formatter()
+        for key, english in cleaner.EN.items():
+            fields = [(name, spec) for _, name, spec, _ in formatter.parse(english) if name is not None]
+            if not fields:
+                continue
+            args = {name: 12345 if spec else name + "-{0}{name}%s}" for name, spec in fields}
+            for lang in ("en", "zh-Hant"):
+                with self.subTest(key=key, lang=lang):
+                    rendered = cleaner.message(key, lang, **args)
+                    for name, spec in fields:
+                        self.assertIn(format(args[name], spec), rendered)
 
 
 class CleanerTests(unittest.TestCase):

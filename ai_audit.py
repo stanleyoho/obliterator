@@ -29,11 +29,12 @@ SECRET_NAMES = {"token", "tokens", "cookie", "cookies", "storagestate", "storage
                 "storage_state", "login-data"}
 SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".mobileprovision", ".kdbx", ".keystore"}
 AI_NAME = re.compile(r"(?:^|[\W_])(?:chatgpt|claude|codex|chatcut|gemini|ai[ _-](?:output|generated))[\W_]", re.I)
-# The Unicode escapes match Traditional Chinese filename markers in either UI language.
+# The Traditional Chinese filename markers mean "final draft", "deliverable", and "finished product".
 DELIVERY = re.compile(
     r"(?:^|[\W_])(?:final|deliverable|handoff|approved)(?:$|[\W_])|\u5b9a\u7a3f|\u4ea4\u4ed8|\u6210\u54c1",
     re.I,
 )
+# The Traditional Chinese filename suffixes mean "copy" and "duplicate", respectively.
 COPY_SUFFIX = re.compile(r"(?:\s*\(\d+\)|[ _-]+(?:copy|\u526f\u672c|\u8907\u672c)(?:\s*\d+)?)$", re.I)
 TEMP_SUFFIXES = {".tmp", ".temp", ".log", ".bak", ".partial"}
 SOURCE_SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".swift",
@@ -163,14 +164,13 @@ def report(inventory, *, lang="en"):
              message("ai_copy_count", lang, count=len(inventory["possible_copies"])),
              message("ai_issue_count", lang, count=len(inventory["issues"])), "",
              message("ai_top_projects", lang), ""]
-    separator = "\uff0c" if lang == "zh-Hant" else ", "
+    separator = message("list_separator", lang)
     for project, counts in sorted(projects.items(), key=lambda item: (-item[1].total(), item[0]))[:15]:
         summary = separator.join(f"{labels[key]} {count}" for key, count in sorted(counts.items()))
         lines.append(f"- {relative(project)!r} · {summary}")
     for key, label in labels.items():
         group = [row for row in rows if row["category"] == key]
-        heading = f"{label}\uff08{len(group)}\uff09" if lang == "zh-Hant" else f"{label} ({len(group)})"
-        lines.extend(["", f"## {heading}", ""])
+        lines.extend(["", message("ai_group_heading", lang, label=label, count=len(group)), ""])
         for row in group[:12]:
             modified = datetime.fromtimestamp(row["modified"]).date().isoformat()
             lines.append(f"- {relative(row['path'])!r} · {size_label(row['bytes'])} · {modified} · {row['reason']}")

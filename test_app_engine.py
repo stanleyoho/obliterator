@@ -104,6 +104,15 @@ class AppEngineTests(unittest.TestCase):
                 self.assertEqual((moved["status"], restored["status"]), ("skipped", "failed"))
                 shapes.append((set(scan), [{key: value for key, value in row.items() if key != "reason"}
                                           for row in scan["rows"]], set(moved), set(restored)))
+                if lang == "en":
+                    for row in rows.values():
+                        self.assertNotIn(". ·", row["reason"])
+                        self.assertNotIn("·", row["reason"])
+                    self.assertIn("compressed archive. Contents and attributes match.", rows[str(target)]["reason"])
+                    self.assertIn(f"{missing}: The file or folder no longer exists.", scan["warnings"])
+                else:
+                    self.assertIn("此檔案是壓縮封存檔 · 內容與檔案屬性相同", rows[str(target)]["reason"])
+                    self.assertIn(f"{missing} · 檔案或資料夾已不存在", scan["warnings"])
                 fatal = subprocess.run(
                     [sys.executable, "-B", str(Path(app_engine.__file__)), "scan"],
                     input=json.dumps({"roots": [], "lang": lang}),

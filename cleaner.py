@@ -60,6 +60,11 @@ DARWIN_USER_TEMP_DIR = 65537
 
 
 EN = {
+    'reason_separator': ' ',
+    'warning_item': '{path}: {reason}',
+    'list_separator': ', ',
+    'root_separator': ', ',
+    'ai_group_heading': '## {label} ({count})',
     'access_denied': 'Permission denied. Check access to the file or folder.',
     'invalid_path_component': 'The path contains a symbolic link or a component that is not a folder.',
     'source_access_denied': 'Permission denied. Check access to the source path.',
@@ -183,6 +188,11 @@ EN = {
 }
 
 ZH_HANT = {
+    'reason_separator': ' · ',
+    'warning_item': '{path} · {reason}',
+    'list_separator': '，',
+    'root_separator': '、',
+    'ai_group_heading': '## {label}（{count}）',
     'access_denied': '權限不足，無法存取檔案或資料夾',
     'invalid_path_component': '路徑包含符號連結或非目錄項目',
     'source_access_denied': '權限不足，無法存取來源路徑',
@@ -778,7 +788,7 @@ def size_label(size):
 
 
 def report_text(audit, *, lang="en"):
-    separator = "\u3001" if lang == "zh-Hant" else ", "
+    separator = message("root_separator", lang)
     lines = ["# " + message("audit_heading", lang), "",
              message("audit_roots", lang, roots=separator.join(audit["roots"])), "",
              message("audit_size", lang, count=audit["files_scanned"], size=size_label(audit["logical_bytes"])),
