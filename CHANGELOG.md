@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a move, the item in the Trash is verified. Items moved without a verifiable receipt point you to the Trash in Finder.
 - If the copy you chose to keep disappears or changes during a cleanup, you get a warning and the receipt is kept so you can restore.
 - The lock that prevents two Trash operations at once lives in the per-user Darwin temporary folder and is not affected by `TMPDIR`.
-- The history folder is private (`0700`, files `0600`). Obliterator refuses to use a history folder that is a symbolic link, not a folder, or owned by someone else.
+- The history folder is kept private: it is set to `0700` before every move or restore, and the history file to `0600` when written. Obliterator refuses to move or restore files when the history folder is a symbolic link, not a folder, or owned by someone else.
 
 ### Known limitations
 

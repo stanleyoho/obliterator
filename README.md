@@ -57,7 +57,7 @@ Only run this on an app you downloaded from this project's [Releases page](https
 
 ## Using Obliterator
 
-1. Click **Choose Folders…** to pick the folders to scan (the default is your Downloads folder), then click **Start Scan**. Scanning only reads files.
+1. Click **Start Scan** to scan your Downloads folder, or click **Choose Folders…**, pick the folders and click **Scan** in that window to start right away. Scanning only reads files.
 2. Browse the categories in the sidebar: **All Items**, **Duplicate Files**, **Large Files**, **Old Installers**, **Archives**, **AI & Automation** and **Protected Items**. Search, filter by size or date, and sort.
 3. Tick the items you want to clean up.
 4. Click **Review Cleanup List** to check what you ticked. Nothing moves until you click **Move to Trash** there. Files are checked again before they move.
@@ -94,7 +94,7 @@ You can remove permissions you granted in **System Settings → Privacy & Securi
 - `trash-receipts.json`: for each moved item, its original path, its path in the Trash and identity details used to check that the right file is restored.
 - `Receipts/`: backup receipts used to rebuild the history if the main file cannot be read.
 
-The folder is private to you (mode `0700`) and the files are `0600`. If they already exist with wider permissions, Obliterator tightens them. If the folder is a symbolic link, is not a folder, or is owned by someone else, the app refuses to use it, shows that the history folder is not safe, and does not start the scan engine or write history.
+The folder is private to you: before every move or restore, Obliterator checks it and sets it to mode `0700` if it is wider. The history file is set to `0600` each time it is written; reading it does not change its permissions. If the folder is a symbolic link, is not a folder, or is owned by someone else, the app shows that the history folder is not safe, refuses to move or restore files, and does not write history. Scanning still works because it does not use the history folder.
 
 The app and the command-line tool use a lock file in your per-user Darwin temporary folder (not affected by `TMPDIR`) so that two Trash operations do not run at once. If that folder cannot be found, they refuse to move files.
 
@@ -115,18 +115,18 @@ To delete this data, see [Uninstall](#uninstall).
 
 ## Command line
 
-Run the command-line tool from the repository root with Python 3.11 or later. Add `--lang en` or `--lang zh-Hant` before the command to choose the message language. Without it, the tool uses the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set: Traditional Chinese for `zh_TW`, `zh_HK`, `zh_MO` or `zh-Hant`, otherwise English.
+Run the command-line tool from the repository root with Python 3.11 or later. Add `--lang en` or `--lang zh-Hant` before the command to choose the message language. Without it, the tool uses the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set: Traditional Chinese when the value starts with `zh_TW`, `zh_HK`, `zh_MO`, `zh-Hant` or `zh_Hant` (so `zh_TW.UTF-8` counts too), otherwise English.
 
 ### Scan
 
 ```zsh
 python3 cleaner.py scan
 python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
-umask 077
-python3 cleaner.py scan --format json > downloads-audit.json
+R="$(mktemp -d)/downloads-audit.json"
+python3 cleaner.py scan --format json > "$R"
 ```
 
-Without a folder, `scan` checks `~/Downloads`. `--protect` marks a folder that must never be offered for cleanup. Run `umask 077` before saving a JSON report so that only you can read it, because it lists your file paths.
+Without a folder, `scan` checks `~/Downloads`. `--protect` marks a folder that must never be offered for cleanup. The JSON report lists your file paths, so the example saves it in a new folder from `mktemp -d`, which only you can read. Use the same `"$R"` in the same Terminal session for `trash` below.
 
 The report lists logical sizes, the largest files, installers older than 90 days, archives and duplicate groups. Duplicates are compared by SHA-256, extended attributes, permissions, owner, group, BSD flags and ACLs; items with the same content but different attributes are listed separately. Hard links, symbolic links, packages, protected folders and cloud files that are not downloaded are not offered for duplicate cleanup. Items that cannot be read or that changed during the scan are listed as issues, and `scan` then exits with status `1`.
 
@@ -135,7 +135,7 @@ The command-line `scan` does not apply the app's exclusions for private AI-relat
 ### Move a file to the Trash
 
 ```zsh
-python3 cleaner.py trash "$HOME/Downloads/checked-copy.zip" --report downloads-audit.json
+python3 cleaner.py trash "$HOME/Downloads/checked-copy.zip" --report "$R"
 ```
 
 Use the same JSON report for one cleanup round. The tool shows the file size and the copy that will remain, checks the content and attributes again, and asks you to type `TRASH` in an interactive terminal. A file in a duplicate group moves only if another verifiable copy remains. For another round, scan again to get a new report.

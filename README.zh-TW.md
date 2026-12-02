@@ -57,7 +57,7 @@ xattr -dr com.apple.quarantine /Applications/Obliterator.app
 
 ## 使用方式
 
-1. 按「**選擇資料夾…**」選要掃描的資料夾（預設是「下載項目」），再按「**開始掃描**」。掃描只會讀取檔案。
+1. 按「**開始掃描**」掃描「下載項目」；或按「**選擇資料夾…**」選資料夾，在選擇視窗按「**掃描**」直接開始。掃描只會讀取檔案。
 2. 在側欄瀏覽類別：「**全部項目**」「**重複檔案**」「**大型檔案**」「**舊安裝檔**」「**壓縮檔**」「**AI 與自動化產物**」「**受保護項目**」。可以搜尋、依大小或日期篩選，以及排序。
 3. 勾選要清理的項目。
 4. 按「**檢視待清理項目**」核對勾選內容。要在那裡按「**移到垃圾桶**」才會移動。移動前會再核對一次檔案。
@@ -94,7 +94,7 @@ xattr -dr com.apple.quarantine /Applications/Obliterator.app
 - `trash-receipts.json`：每個移動過的項目的原路徑、在垃圾桶裡的路徑，以及用來確認還原的是同一個檔案的身分資訊。
 - `Receipts/`：備援回條，主檔讀不到時用來重建操作紀錄。
 
-這個資料夾只有你能存取（權限 `0700`），檔案是 `0600`。已經存在但權限過寬的，Obliterator 會自動收緊。如果資料夾是符號連結、不是資料夾，或擁有者不是你，App 會拒絕使用並提示操作紀錄資料夾不安全，不會啟動掃描引擎，也不會寫入紀錄。
+這個資料夾只有你能存取：每次移動或還原前，Obliterator 會檢查它，權限過寬時收緊成 `0700`。紀錄檔每次寫入時設成 `0600`，讀取時不改權限。如果資料夾是符號連結、不是資料夾，或擁有者不是你，App 會提示操作紀錄資料夾不安全，拒絕移動與還原，也不寫入紀錄。掃描照常可用，因為掃描不使用操作紀錄資料夾。
 
 App 和命令列工具都在你這個使用者的 Darwin 暫存目錄放一個鎖檔（不受 `TMPDIR` 影響），避免兩個垃圾桶操作同時進行。找不到這個目錄時，會拒絕移動檔案。
 
@@ -115,18 +115,18 @@ App 和命令列工具都在你這個使用者的 Darwin 暫存目錄放一個�
 
 ## 命令列
 
-在 repo 根目錄用 Python 3.11 以上執行命令列工具。在子指令前加 `--lang en` 或 `--lang zh-Hant` 指定訊息語言。沒有指定時，依序看 `LC_ALL`、`LC_MESSAGES`、`LANG` 中第一個有設定的值：`zh_TW`、`zh_HK`、`zh_MO` 或 `zh-Hant` 顯示繁體中文，其他一律英文。
+在 repo 根目錄用 Python 3.11 以上執行命令列工具。在子指令前加 `--lang en` 或 `--lang zh-Hant` 指定訊息語言。沒有指定時，依序看 `LC_ALL`、`LC_MESSAGES`、`LANG` 中第一個有設定的值：值以 `zh_TW`、`zh_HK`、`zh_MO`、`zh-Hant` 或 `zh_Hant` 開頭時顯示繁體中文（例如 `zh_TW.UTF-8` 也算），其他一律英文。
 
 ### 掃描
 
 ```zsh
 python3 cleaner.py scan
 python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
-umask 077
-python3 cleaner.py scan --format json > downloads-audit.json
+R="$(mktemp -d)/downloads-audit.json"
+python3 cleaner.py scan --format json > "$R"
 ```
 
-沒有指定資料夾時，`scan` 掃描 `~/Downloads`。`--protect` 指定永遠不列入清理的資料夾。儲存 JSON 報告前先執行 `umask 077`，讓只有你能讀這份報告，因為它列出你的檔案路徑。
+沒有指定資料夾時，`scan` 掃描 `~/Downloads`。`--protect` 指定永遠不列入清理的資料夾。JSON 報告會列出你的檔案路徑，所以範例把它存在 `mktemp -d` 建立的新資料夾，只有你能讀。在同一個終端機視窗裡，下方的 `trash` 沿用同一個 `"$R"`。
 
 報告列出邏輯容量、最大檔案、超過 90 天的安裝檔、壓縮檔及重複群組。重複比對涵蓋 SHA-256、延伸屬性、權限、擁有者、群組、BSD flags 及 ACL；內容相同但屬性不同的項目另外列出。硬連結、符號連結、封裝資料夾、受保護目錄和雲端未下載的項目不列入重複清理。掃描時無法讀取或有變更的項目會列為問題，此時 `scan` 的回傳碼是 `1`。
 
@@ -135,7 +135,7 @@ python3 cleaner.py scan --format json > downloads-audit.json
 ### 把檔案移到垃圾桶
 
 ```zsh
-python3 cleaner.py trash "$HOME/Downloads/checked-copy.zip" --report downloads-audit.json
+python3 cleaner.py trash "$HOME/Downloads/checked-copy.zip" --report "$R"
 ```
 
 同一輪清理請沿用同一份 JSON 報告。工具會顯示檔案大小和會保留的副本，重新核對內容及屬性，並要求在互動式終端機輸入 `TRASH`。屬於重複群組的檔案，要有另一份可驗證的副本才會移動。下一輪請重新掃描，取得新的報告。
