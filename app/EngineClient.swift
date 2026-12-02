@@ -45,6 +45,43 @@ private struct ProtocolError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Folders that hold operation history must be private to the current user.
+/// Missing folders are created as 0700. An existing real folder owned by the current user is
+/// tightened to 0700. Symbolic links (including dangling ones), non-folders and folders owned
+/// by someone else are refused. The check opens the folder with O_NOFOLLOW and works on the
+/// descriptor, so a swap after the check cannot redirect the chmod.
+enum PrivateDirectory {
+    struct Failure: LocalizedError {
+        let path: String
+        var errorDescription: String? {
+            "操作紀錄資料夾不安全，已拒絕使用：\(path)。請確認它是屬於你的一般資料夾，不是捷徑或別人擁有的資料夾。"
+        }
+    }
+
+    static func secure(_ url: URL) throws {
+        let path = url.path
+        var info = stat()
+        if lstat(path, &info) != 0 {
+            guard errno == ENOENT else { throw Failure(path: path) }
+            if mkdir(path, 0o700) != 0 && errno != EEXIST { throw Failure(path: path) }
+        }
+        let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw Failure(path: path) }
+        defer { close(descriptor) }
+        guard fstat(descriptor, &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR,
+              info.st_uid == getuid() else { throw Failure(path: path) }
+        if info.st_mode & 0o077 != 0, fchmod(descriptor, 0o700) != 0 { throw Failure(path: path) }
+    }
+
+    /// Secures `url` after making sure its own parent chain exists.
+    static func secure(_ url: URL, parents: URL) throws {
+        try FileManager.default.createDirectory(
+            at: parents, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try secure(url)
+    }
+}
+
 struct EngineClient: Sendable {
     private let python: URL?
     private let script: URL
@@ -129,6 +166,11 @@ struct EngineClient: Sendable {
                   files.isExecutableFile(atPath: python.path) else {
                 throw ProtocolError(message: "掃描引擎的 Python 執行檔缺失或無法執行。請重新下載 Obliterator。")
             }
+            if let historyDirectory, command != "scan" {
+                let parent = historyDirectory.deletingLastPathComponent()
+                try PrivateDirectory.secure(parent, parents: parent.deletingLastPathComponent())
+                try PrivateDirectory.secure(historyDirectory)
+            }
             let directory = files.temporaryDirectory
                 .appendingPathComponent("mac-file-cleaner-\(UUID().uuidString)", isDirectory: true)
             try files.createDirectory(
@@ -166,16 +208,6 @@ struct EngineClient: Sendable {
             var environment = ProcessInfo.processInfo.environment
             environment.removeValue(forKey: "FILE_CLEANER_HISTORY_DIR")
             if let historyDirectory, command != "scan" {
-                try files.createDirectory(
-                    at: historyDirectory.deletingLastPathComponent(),
-                    withIntermediateDirectories: true,
-                    attributes: [.posixPermissions: 0o700]
-                )
-                try files.createDirectory(
-                    at: historyDirectory,
-                    withIntermediateDirectories: true,
-                    attributes: [.posixPermissions: 0o700]
-                )
                 environment["FILE_CLEANER_HISTORY_DIR"] = historyDirectory.path
             }
             process.environment = environment

@@ -63,8 +63,8 @@ struct HistoryStore {
     func save(_ records: [TrashRecord]) -> String? {
         guard isWritable else { return Self.writeFailureNote }
         do {
-            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                      attributes: [.posixPermissions: 0o700])
+            let directory = url.deletingLastPathComponent()
+            try PrivateDirectory.secure(directory, parents: directory.deletingLastPathComponent())
             try JSONEncoder().encode(records).write(to: url, options: .atomic)
             try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             return nil
