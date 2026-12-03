@@ -8,6 +8,7 @@ T0 為 repo 公開、正式 1.0.0 Release 可匿名下載且子任務 E／G／H 
 - [ ] **T−5**　子任務 E 合併後，把 `docs/images/` 的英文圖放進英文 README、繁中圖放進繁中 README，替每張圖寫替代文字。
 - [ ] **每次重拍**　人工逐張確認沒有絕對路徑、帳號名、主機名或本機即時讀值。
 - [ ] **T−1**　由維護者本人改寫每一篇文章後再發。Show HN 使用事實提綱自行撰寫。重查版規、合成資料截圖和正式連結。
+- [ ] **T−1**　發文用到 LINE 名稱時附商標歸屬標示（見報告風險段）。
 - [ ] **T0**　確認子任務 E 已合併、子任務 G（公開與改名）已完成、子任務 H 已通過。用未登入視窗核對 [正式 Release](https://github.com/stanleyoho/obliterator/releases/latest)、1.0.0 DMG 與 [英文首次開啟](https://github.com/stanleyoho/obliterator#first-launch)、[繁中第一次開啟](https://github.com/stanleyoho/obliterator/blob/main/README.zh-TW.md#第一次開啟) 錨點。
 - [ ] **T0**　記錄下載與流量基準，依 `repo-metadata.md` 設定 metadata。確定有空回覆使用者時再發 Show HN。
 - [ ] **T+1**　發 Threads 與 X。

@@ -142,6 +142,15 @@ func lineScrollArea(in elements: [AXUIElement]) -> AXUIElement? {
         .max { (dimensions($0)?.width ?? 0) < (dimensions($1)?.width ?? 0) }
 }
 
+func toolbarBottom(in elements: [AXUIElement]) -> CGFloat? {
+    elements.compactMap { element -> CGFloat? in
+        guard attribute(element, kAXRoleAttribute) as String? == kAXToolbarRole,
+              let point = origin(element), let size = dimensions(element), size.height > 0
+        else { return nil }
+        return point.y + size.height
+    }.max()
+}
+
 func restartHeading(in elements: [AXUIElement]) -> AXUIElement? {
     elements.first {
         let role: String? = attribute($0, kAXRoleAttribute)
@@ -163,7 +172,7 @@ func sampleBackground(_ image: CGImage, _ context: CGContext, at point: CGPoint)
 }
 
 func redact(_ source: String, _ destination: String, _ pid: pid_t, _ window: Int, _ home: String,
-            isLINE: Bool) {
+            toolbarSource: String?) {
     let input = URL(fileURLWithPath: source)
     guard let imageSource = CGImageSourceCreateWithURL(input as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
@@ -257,25 +266,43 @@ func redact(_ source: String, _ destination: String, _ pid: pid_t, _ window: Int
     }
     guard !boxes.isEmpty else { fail("No visible path captions found for redaction") }
     print("Path captions redacted: \(boxes.count)")
-    if isLINE {
+    if let toolbarSource {
         guard let area = lineScrollArea(in: elements), let areaOrigin = origin(area),
+              let toolbarEdge = toolbarBottom(in: elements),
               let restart = restartHeading(in: elements), let heading = origin(restart),
-              heading.y >= areaOrigin.y, heading.y < frame.maxY else {
+              toolbarEdge > frame.minY, heading.y >= toolbarEdge, heading.y < frame.maxY else {
             fail("Cannot isolate the LINE health card")
         }
-        // Cover everything before the restart card, including any live readings
-        // still visible under the translucent toolbar after scrolling.
-        // LineView's section container has 14pt padding.
+        // SwiftUI scrolls behind a translucent toolbar. Use the same window's
+        // original toolbar pixels, captured before opening the health pane.
+        let toolbarURL = URL(fileURLWithPath: toolbarSource)
+        let toolbarHeight = ceil((toolbarEdge - frame.minY) * scaleY)
+        guard let toolbarImageSource = CGImageSourceCreateWithURL(toolbarURL as CFURL, nil),
+              let toolbarImage = CGImageSourceCreateImageAtIndex(toolbarImageSource, 0, nil),
+              toolbarImage.width == image.width, toolbarImage.height == image.height,
+              let toolbar = toolbarImage.cropping(to: CGRect(x: 0, y: 0, width: bounds.width,
+                                                            height: toolbarHeight))
+        else { fail("Cannot preserve the original LINE toolbar") }
+        let toolbarRect = CGRect(x: 0, y: bounds.height - toolbarHeight, width: bounds.width,
+                                 height: toolbarHeight)
+        context.draw(toolbar, in: toolbarRect)
+
+        // Hide any remainder above the restart card and below the native toolbar.
+        // LineView pads each card by 14pt and separates consecutive cards by 18pt.
         let cardTop = heading.y - 14
-        let screenMask = CGRect(x: areaOrigin.x - 1, y: frame.minY,
-                                width: frame.maxX - areaOrigin.x + 1, height: cardTop - frame.minY)
-        let mask = pixelRect(screenMask).integral.intersection(bounds)
-        guard !mask.isEmpty else { fail("Cannot cover the LINE health card") }
-        let sample = CGPoint(x: mask.minX + 4, y: bounds.height - mask.minY)
-        let background = sampleBackground(image, context, at: sample)
-        context.setFillColor(red: background[0], green: background[1], blue: background[2], alpha: 1)
-        context.fill(mask)
-        print("LINE health area covered")
+        let contentTop = max(toolbarEdge, areaOrigin.y)
+        let blank = max(0, cardTop - contentTop)
+        guard blank / frame.height <= 0.15 else { fail("Too much blank space above LINE sections") }
+        if blank > 0 {
+            let screenMask = CGRect(x: areaOrigin.x, y: contentTop,
+                                    width: frame.maxX - areaOrigin.x, height: blank)
+            let mask = pixelRect(screenMask).integral.intersection(bounds)
+            let sample = CGPoint(x: mask.minX + 4, y: bounds.height - mask.minY)
+            let background = sampleBackground(image, context, at: sample)
+            context.setFillColor(red: background[0], green: background[1], blue: background[2], alpha: 1)
+            context.fill(mask)
+        }
+        print(String(format: "LINE blank below toolbar: %.1f%%", 100 * blank / frame.height))
     }
     let output = URL(fileURLWithPath: destination)
     guard let normalized = context.makeImage(),
@@ -292,7 +319,8 @@ case "permissions":
         fail("Accessibility and Screen Recording permissions are required")
     }
 case "redact":
-    redact(args[2], args[3], pid_t(args[4])!, Int(args[5])!, args[6], isLINE: args[7] == "line")
+    let toolbarSource = args[7] == "line" ? args[8] : nil
+    redact(args[2], args[3], pid_t(args[4])!, Int(args[5])!, args[6], toolbarSource: toolbarSource)
 default:
     let pid = pid_t(args[2])!
     let running = waitFor("AppKit registration") { NSRunningApplication(processIdentifier: pid) }
@@ -328,7 +356,8 @@ default:
         if let value = AXValueCreate(.cgPoint, &position) {
             AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
         }
-        var size = CGSize(width: min(1160, display.width - 20), height: min(1020, display.height - 10))
+        let requestedHeight: CGFloat = args[3] == "line" ? 610 : 1020
+        var size = CGSize(width: min(1160, display.width - 20), height: min(requestedHeight, display.height - 10))
         if let value = AXValueCreate(.cgSize, &size) {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
         }
@@ -372,10 +401,11 @@ default:
         }
         let elements = descendants(root)
         guard let area = lineScrollArea(in: elements), let top = origin(area), let size = dimensions(area),
+              let toolbarEdge = toolbarBottom(in: elements),
               let restart = restartHeading(in: elements), let heading = origin(restart),
               let row = origin(label) else { fail("Cannot locate LINE screenshot sections") }
-        // Scroll as far as possible while leaving the restart heading visible.
-        let scrollRoom = heading.y - top.y - 17
+        // Bring the restart card to the toolbar edge without clipping its heading.
+        let scrollRoom = heading.y - max(top.y, toolbarEdge) - 15
         if scrollRoom > 0, row.y + 60 > top.y + size.height {
             guard let bar: AXUIElement = attribute(area, kAXVerticalScrollBarAttribute),
                   AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, 1 as CFNumber) == .success
@@ -431,7 +461,7 @@ capture() {
     local window
     window="$("$helper" window "$pid")"
     /usr/sbin/screencapture -x -o -l "$window" "$scratch/raw.png"
-    "$helper" redact "$scratch/raw.png" "$scratch/$target" "$pid" "$window" "$fixture" "${target%%-*}"
+    "$helper" redact "$scratch/raw.png" "$scratch/$target" "$pid" "$window" "$fixture" "${target%%-*}" "$scratch/line-toolbar.png"
 }
 
 launch() {
@@ -440,7 +470,7 @@ launch() {
         "$app/Contents/MacOS/FileCleaner" --scan-root "$downloads" \
         -AppleLanguages "($preferences)" -AppleShowScrollBars Always >"$scratch/app.log" 2>&1 &
     pid=$!
-    "$helper" resize "$pid"
+    "$helper" resize "$pid" "${target%%-*}"
 }
 
 for language in en zh-TW; do
@@ -468,6 +498,9 @@ for language in en zh-TW; do
     stop_app
     target="line-$language.png"
     launch
+    "$helper" wait "$pid" start-scan
+    line_window="$("$helper" window "$pid")"
+    /usr/sbin/screencapture -x -o -l "$line_window" "$scratch/line-toolbar.png"
     "$helper" select-line "$pid"
     "$helper" wait "$pid" line-refresh
     "$helper" wait-text "$pid" "$memory_label"
