@@ -255,7 +255,7 @@ case "redact":
     redact(args[2], args[3], pid_t(args[4])!, Int(args[5])!, args[6])
 default:
     let pid = pid_t(args[2])!
-    let _: NSRunningApplication = waitFor("AppKit registration") { NSRunningApplication(processIdentifier: pid) }
+    let running = waitFor("AppKit registration") { NSRunningApplication(processIdentifier: pid) }
     let root = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(root, 1)
     switch args[1] {
@@ -281,6 +281,8 @@ default:
             let windows: [AXUIElement] = attribute(root, kAXWindowsAttribute) ?? []
             return windows.first
         }
+        running.activate()
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         let display = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1160, height: 900)
         var position = CGPoint(x: 20, y: NSStatusBar.system.thickness + 5)
         if let value = AXValueCreate(.cgPoint, &position) {
@@ -291,14 +293,30 @@ default:
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
         }
     case "select-line":
-        let label = waitFor("LINE sidebar label") { find(root, "category-line") }
-        let row: AXUIElement? = attribute(label, kAXParentAttribute)
-        let sidebar: AXUIElement? = row.flatMap { attribute($0, kAXParentAttribute) }
-        let outline: AXUIElement? = sidebar.flatMap { attribute($0, kAXParentAttribute) }
-        let ancestors = [row, sidebar, outline].compactMap { $0 }
-        guard let lineRow = ancestors.first(where: { attribute($0, kAXRoleAttribute) as String? == kAXRowRole }),
-              let list: AXUIElement = attribute(lineRow, kAXParentAttribute) else {
-            fail("Cannot locate LINE sidebar row")
+        let lineRow: AXUIElement = waitFor("LINE sidebar row") {
+            let windows: [AXUIElement] = attribute(root, kAXWindowsAttribute) ?? []
+            let elements = windows.flatMap(descendants)
+            for row in elements where attribute(row, kAXRoleAttribute) as String? == kAXRowRole {
+                if descendants(row).contains(where: { element in
+                    let id: String? = attribute(element, kAXIdentifierAttribute)
+                    let label: String? = attribute(element, kAXValueAttribute)
+                    return id == "category-line" || label == "LINE"
+                }) {
+                    return row
+                }
+            }
+            // A newly opened window can inherit a collapsed sidebar.
+            if let show = elements.first(where: { element in
+                let title: String = attribute(element, kAXDescriptionAttribute) ??
+                    attribute(element, kAXTitleAttribute) ?? ""
+                return title == "Show Sidebar" || title == "顯示側邊欄"
+            }) {
+                AXUIElementPerformAction(show, kAXPressAction as CFString)
+            }
+            return nil
+        }
+        guard let list: AXUIElement = attribute(lineRow, kAXParentAttribute) else {
+            fail("Cannot locate LINE sidebar outline")
         }
         let selection = AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString,
                                                    [lineRow] as CFArray)
