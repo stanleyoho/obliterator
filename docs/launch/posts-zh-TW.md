@@ -6,7 +6,7 @@
 
 你也想知道 LINE 在 Mac 上用了多少記憶體、開了多久嗎？我做的 Obliterator 有唯讀的 LINE 健康檢查，可以看這些數字。也能掃描指定資料夾，把你選好並確認過的檔案移到垃圾桶。
 
-需要 Apple silicon、macOS 14 以上。DMG 採 ad-hoc 簽署、未公證，下載後請照 [第一次開啟](https://github.com/stanleyoho/obliterator/blob/main/README.zh-TW.md#第一次開啟) 操作。
+需要 Apple silicon、macOS 14 以上。內附 App 採 ad-hoc 簽署、未經公證，下載後請照 [第一次開啟](https://github.com/stanleyoho/obliterator/blob/main/README.zh-TW.md#第一次開啟) 操作。
 
 正式下載 https://github.com/stanleyoho/obliterator/releases/latest
 
@@ -14,11 +14,11 @@
 
 **[軟體] 自製 Obliterator 1.0.0，檢視清理清單後移到垃圾桶**
 
-我是 Obliterator 的開發者。想清下載資料夾時，我希望能先確認每次會移走哪些檔案，所以做了這個工具。可以掃出重複檔、大型檔、舊安裝檔和壓縮檔，勾選後先檢視清理清單，再確認移到垃圾桶。移走的項目可從歷史紀錄逐一還原。
+我是 Obliterator 的開發者。想清下載資料夾時，我希望能先確認每次會移走哪些檔案，所以做了這個工具。可以掃出重複檔、大型檔、舊安裝檔和壓縮檔，勾選後先檢視清理清單，再確認移到垃圾桶。移走的項目可從操作紀錄逐一還原。
 
 側欄的 LINE 健康檢查可唯讀查看 LINE for Mac 的執行時間與記憶體用量。
 
-只支援 Apple silicon、macOS 14 以上。從正式 Release 下載 DMG，開啟後把 App 拖到「應用程式」。版本採 ad-hoc 簽署、未公證，請參考 [第一次開啟](https://github.com/stanleyoho/obliterator/blob/main/README.zh-TW.md#第一次開啟)。
+只支援 Apple silicon、macOS 14 以上。從正式 Release 下載 DMG，開啟後把 App 拖到「應用程式」。內附 App 採 ad-hoc 簽署、未經公證，請參考 [第一次開啟](https://github.com/stanleyoho/obliterator/blob/main/README.zh-TW.md#第一次開啟)。
 
 正式下載 https://github.com/stanleyoho/obliterator/releases/latest
 
@@ -31,5 +31,5 @@
 - 類型與狀態：開源工具，已上線（T0 後核對）
 - 原始碼 https://github.com/stanleyoho/obliterator
 - 正式下載 https://github.com/stanleyoho/obliterator/releases/latest
-- 支援 Apple silicon、macOS 14 以上。DMG 採 ad-hoc 簽署、未公證。 [第一次開啟](https://github.com/stanleyoho/obliterator/blob/main/README.zh-TW.md#第一次開啟)
+- 支援 Apple silicon、macOS 14 以上。內附 App 採 ad-hoc 簽署、未經公證。 [第一次開啟](https://github.com/stanleyoho/obliterator/blob/main/README.zh-TW.md#第一次開啟)
 - 投稿附註：由維護者核對開發者資格並填寫投稿欄位。 [投稿指南](https://lianghsun.github.io/awesome-taiwan-project/CONTRIBUTING.html)

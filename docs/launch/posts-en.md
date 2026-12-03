@@ -10,7 +10,7 @@ Hacker News says “Please don't put generated text in HN posts. Write your text
 - Hardware and OS: Apple silicon, macOS 14 or later.
 - Scan categories: duplicates, large files, old installers, archives, AI and automation artifacts.
 - Interaction: read-only scan → select files → review the cleanup list → confirm Move to Trash → restore individual items in History.
-- Release signing: ad-hoc signed and not notarized. [First launch](https://github.com/stanleyoho/obliterator#first-launch)
+- App signing: ad-hoc signed and not notarized. [First launch](https://github.com/stanleyoho/obliterator#first-launch)
 - Demo references: `scan-en.png` and `move-confirm-en.png`.
 
 ## Reddit — r/SideProject
@@ -19,7 +19,7 @@ Hacker News says “Please don't put generated text in HN posts. Write your text
 
 I wanted to see which files I was about to move. Obliterator scans folders you choose for things like duplicate files, large files, old installers and archives. You can review the selected files in a single list before moving them to the Trash, and restore individual items from History.
 
-The 1.0.0 DMG needs an Apple silicon Mac with macOS 14 or later. It’s ad-hoc signed and not notarized, so check the [first-launch steps](https://github.com/stanleyoho/obliterator#first-launch) after dragging the app into Applications.
+Obliterator 1.0.0 needs an Apple silicon Mac with macOS 14 or later. The app is ad-hoc signed and not notarized, so check the [first-launch steps](https://github.com/stanleyoho/obliterator#first-launch) after dragging the app into Applications.
 
 Download the DMG at https://github.com/stanleyoho/obliterator/releases/latest
 
@@ -27,7 +27,7 @@ I’d like to hear what you’d want to see on the confirmation screen before mo
 
 ### r/macapps — The App Pile draft
 
-I’m the developer of Obliterator, a Mac utility that lists cleanup candidates and moves files you select to the Trash after review and confirmation. It’s for Apple silicon and macOS 14 or later. The DMG is ad-hoc signed and not notarized. [First-launch steps](https://github.com/stanleyoho/obliterator#first-launch)
+I’m the developer of Obliterator, a Mac utility that lists cleanup candidates and moves files you select to the Trash after review and confirmation. It’s for Apple silicon and macOS 14 or later. Free and open-source (MIT). The app is ad-hoc signed and not notarized. [First-launch steps](https://github.com/stanleyoho/obliterator#first-launch)
 
 Official release reference for the maintainer: https://github.com/stanleyoho/obliterator/releases/latest
 
@@ -39,7 +39,7 @@ Before using this draft, check whether the monthly thread permits GitHub’s `/r
 
 **Tagline** Review cleanup files and move them to Trash
 
-**Description** Scan selected folders for duplicates, large files, old installers, archives, and AI or automation artifacts. Review what you selected before moving files to the Trash. Apple silicon, macOS 14+. The DMG is ad-hoc signed and not notarized.
+**Description** Scan selected folders for duplicates, large files, old installers, archives, and AI or automation artifacts. Review what you selected before moving files to the Trash. Apple silicon, macOS 14+. The app is ad-hoc signed and not notarized.
 
 **Product URL** https://github.com/stanleyoho/obliterator/releases/latest
 
@@ -47,5 +47,5 @@ Before using this draft, check whether the monthly thread permits GitHub’s `/r
 
 ## X
 
-Obliterator 1.0.0 scans for duplicates, large files and old installers. Review your picks, then move them to Trash. Apple silicon, macOS 14+. Ad-hoc signed and not notarized. See First launch in the repo.
+Obliterator 1.0.0 scans for duplicates, large files and old installers. Review your picks, then move them to Trash. Apple silicon, macOS 14+. The app is ad-hoc signed and not notarized. See First launch in the repo.
 https://github.com/stanleyoho/obliterator/releases/latest

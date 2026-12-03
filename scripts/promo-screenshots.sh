@@ -8,6 +8,7 @@ if [[ $# -ne 1 || -z "$1" ]]; then
 fi
 project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 app="${OBLITERATOR_APP:-$project/dist/Obliterator.app}"
+app="${app%/}"
 if [[ "$app" != *.app || ! -d "$app" || ! -x "$app/Contents/MacOS/FileCleaner" ]]; then
     printf 'Invalid or missing Obliterator app bundle: %s\n' "$app" >&2
     exit 1
@@ -136,7 +137,33 @@ func waitFor<T>(_ label: String, _ action: () -> T?) -> T {
     fail("Timed out waiting for \(label)")
 }
 
-func redact(_ source: String, _ destination: String, _ pid: pid_t, _ window: Int, _ home: String) {
+func lineScrollArea(in elements: [AXUIElement]) -> AXUIElement? {
+    elements.filter { attribute($0, kAXRoleAttribute) as String? == kAXScrollAreaRole }
+        .max { (dimensions($0)?.width ?? 0) < (dimensions($1)?.width ?? 0) }
+}
+
+func restartHeading(in elements: [AXUIElement]) -> AXUIElement? {
+    elements.first {
+        let role: String? = attribute($0, kAXRoleAttribute)
+        let text: String? = attribute($0, kAXValueAttribute)
+        return role == kAXStaticTextRole && (text == "Restart LINE" || text == "重新啟動 LINE")
+    }
+}
+
+func sampleBackground(_ image: CGImage, _ context: CGContext, at point: CGPoint) -> [CGFloat] {
+    let sample = CGRect(x: point.x, y: point.y, width: 1, height: 1)
+    var pixel = [UInt8](repeating: 0, count: 4)
+    if let patch = image.cropping(to: sample),
+       let swatch = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8,
+                              bytesPerRow: 4, space: context.colorSpace!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+        swatch.draw(patch, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+    return pixel.prefix(3).map { CGFloat($0) / 255 }
+}
+
+func redact(_ source: String, _ destination: String, _ pid: pid_t, _ window: Int, _ home: String,
+            isLINE: Bool) {
     let input = URL(fileURLWithPath: source)
     guard let imageSource = CGImageSourceCreateWithURL(input as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil),
@@ -204,15 +231,8 @@ func redact(_ source: String, _ destination: String, _ pid: pid_t, _ window: Int
             context.clip(using: .evenOdd)
         }
         // Match the caption background and display only the fixture-relative name.
-        let sample = CGRect(x: box.minX, y: bounds.height - box.maxY, width: 1, height: 1)
-        var pixel = [UInt8](repeating: 0, count: 4)
-        if let patch = image.cropping(to: sample),
-           let swatch = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8,
-                                  bytesPerRow: 4, space: context.colorSpace!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-            swatch.draw(patch, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        }
-        let background = pixel.prefix(3).map { CGFloat($0) / 255 }
+        let sample = CGPoint(x: box.minX, y: bounds.height - box.maxY)
+        let background = sampleBackground(image, context, at: sample)
         context.setFillColor(red: background[0], green: background[1], blue: background[2], alpha: 1)
         context.fill(box)
         let relative = value.components(separatedBy: home + "/").last?
@@ -237,6 +257,26 @@ func redact(_ source: String, _ destination: String, _ pid: pid_t, _ window: Int
     }
     guard !boxes.isEmpty else { fail("No visible path captions found for redaction") }
     print("Path captions redacted: \(boxes.count)")
+    if isLINE {
+        guard let area = lineScrollArea(in: elements), let areaOrigin = origin(area),
+              let restart = restartHeading(in: elements), let heading = origin(restart),
+              heading.y >= areaOrigin.y, heading.y < frame.maxY else {
+            fail("Cannot isolate the LINE health card")
+        }
+        // Cover everything before the restart card, including any live readings
+        // still visible under the translucent toolbar after scrolling.
+        // LineView's section container has 14pt padding.
+        let cardTop = heading.y - 14
+        let screenMask = CGRect(x: areaOrigin.x - 1, y: frame.minY,
+                                width: frame.maxX - areaOrigin.x + 1, height: cardTop - frame.minY)
+        let mask = pixelRect(screenMask).integral.intersection(bounds)
+        guard !mask.isEmpty else { fail("Cannot cover the LINE health card") }
+        let sample = CGPoint(x: mask.minX + 4, y: bounds.height - mask.minY)
+        let background = sampleBackground(image, context, at: sample)
+        context.setFillColor(red: background[0], green: background[1], blue: background[2], alpha: 1)
+        context.fill(mask)
+        print("LINE health area covered")
+    }
     let output = URL(fileURLWithPath: destination)
     guard let normalized = context.makeImage(),
           let writer = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil)
@@ -252,7 +292,7 @@ case "permissions":
         fail("Accessibility and Screen Recording permissions are required")
     }
 case "redact":
-    redact(args[2], args[3], pid_t(args[4])!, Int(args[5])!, args[6])
+    redact(args[2], args[3], pid_t(args[4])!, Int(args[5])!, args[6], isLINE: args[7] == "line")
 default:
     let pid = pid_t(args[2])!
     let running = waitFor("AppKit registration") { NSRunningApplication(processIdentifier: pid) }
@@ -331,22 +371,22 @@ default:
             }
         }
         let elements = descendants(root)
-        let areas = elements.filter { attribute($0, kAXRoleAttribute) as String? == kAXScrollAreaRole }
-        guard let area = areas.max(by: { (dimensions($0)?.width ?? 0) < (dimensions($1)?.width ?? 0) }),
-              let top = origin(area), let size = dimensions(area), let row = origin(label)
-        else { fail("Cannot locate LINE folder sizes in the scroll area") }
-        let overflow = row.y + 49 - (top.y + size.height)
-        if overflow > 0 {
+        guard let area = lineScrollArea(in: elements), let top = origin(area), let size = dimensions(area),
+              let restart = restartHeading(in: elements), let heading = origin(restart),
+              let row = origin(label) else { fail("Cannot locate LINE screenshot sections") }
+        // Scroll as far as possible while leaving the restart heading visible.
+        let scrollRoom = heading.y - top.y - 17
+        if scrollRoom > 0, row.y + 60 > top.y + size.height {
             guard let bar: AXUIElement = attribute(area, kAXVerticalScrollBarAttribute),
                   AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, 1 as CFNumber) == .success
-            else { fail("Cannot scroll to fully display synthetic LINE sizes") }
+            else { fail("Cannot scroll LINE settings") }
             let end: CGPoint = waitFor("LINE capacity scroll") {
                 guard let newPoint = origin(label), newPoint.y < row.y else { return nil }
                 return newPoint
             }
-            let fraction = min(1, (overflow + 3) / (row.y - end.y))
+            let fraction = min(1, scrollRoom / (row.y - end.y))
             guard AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, Double(fraction) as CFNumber) == .success
-            else { fail("Cannot frame both LINE health and synthetic folder sizes") }
+            else { fail("Cannot keep the LINE restart section visible") }
         }
     case "wait-text":
         let label = args[3]
@@ -391,7 +431,7 @@ capture() {
     local window
     window="$("$helper" window "$pid")"
     /usr/sbin/screencapture -x -o -l "$window" "$scratch/raw.png"
-    "$helper" redact "$scratch/raw.png" "$scratch/$target" "$pid" "$window" "$fixture"
+    "$helper" redact "$scratch/raw.png" "$scratch/$target" "$pid" "$window" "$fixture" "${target%%-*}"
 }
 
 launch() {
@@ -453,6 +493,7 @@ for name in "${names[@]}"; do
     cp -- "$scratch/$name.png" "$stage/$name.png"
 done
 for name in "${names[@]}"; do
-    mv -f -- "$stage/$name.png" "$output/$name.png"
+    # Record the rollback before the move can take effect.
     installed+=("$name")
+    mv -f -- "$stage/$name.png" "$output/$name.png"
 done
