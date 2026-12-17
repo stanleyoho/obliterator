@@ -374,12 +374,31 @@ enum MemoryUsageTests {
         let identity = LineIdentity(bundleIdentifier: "com.example.TextEdit", launchDate: launchDate)
         var target = group("TextEdit", 300 * MB, pid: 77, id: "com.example.TextEdit")
         target.launchDate = launchDate
+        let fixedTarget = target
+        let coordinator = await MainActor.run { ActionCoordinator() }
+        let restartGate = ReleaseGate()
+        let blockedLine = BlockedLineControl(gate: restartGate)
+        let slowRestart = Task { await coordinator.restartLine(using: blockedLine) }
+        var restartWaited = 0
+        while await MainActor.run(body: { coordinator.activity }) != .restartingLine && restartWaited < 500 {
+            try? await Task.sleep(for: .milliseconds(10))
+            restartWaited += 1
+        }
+        let restartActivity = await MainActor.run { coordinator.activity }
+        precondition(restartActivity == .restartingLine, "E21 reverse: restart not running: \(String(describing: restartActivity))")
+        let reverse = FakeQuit(live: identity, accepts: true, quitsOnTerminate: true)
+        let reverseResult = await coordinator.quitApp(fixedTarget, using: reverse)
+        let reverseTerminates = await reverse.log.terminateCalls
+        precondition(reverseResult == nil && reverseTerminates == 0, "E21 reverse: quit ran during restart")
+        await restartGate.release()
+        let restartResult = await slowRestart.value
+        precondition(restartResult == .notRunning, "E21 reverse: restart finishes after release")
+        let idleAfter = await MainActor.run { coordinator.activity }
+        precondition(idleAfter == nil, "E21 reverse: coordinator still busy")
         let gate = ReleaseGate()
         var slow = FakeQuit(live: identity, accepts: true, quitsOnTerminate: false)
         slow.gate = gate
         let blocked = slow
-        let coordinator = await MainActor.run { ActionCoordinator() }
-        let fixedTarget = target
         let first = Task { await coordinator.quitApp(fixedTarget, using: blocked) }
 
         var waited = 0
@@ -407,26 +426,6 @@ enum MemoryUsageTests {
 
         let restart = await coordinator.restartLine(using: line)
         precondition(restart == .notRunning, "E21 restart works once idle")
-
-        let restartGate = ReleaseGate()
-        let blockedLine = BlockedLineControl(gate: restartGate)
-        let slowRestart = Task { await coordinator.restartLine(using: blockedLine) }
-        var restartWaited = 0
-        while await MainActor.run(body: { coordinator.activity }) != .restartingLine && restartWaited < 500 {
-            try? await Task.sleep(for: .milliseconds(10))
-            restartWaited += 1
-        }
-        let restartActivity = await MainActor.run { coordinator.activity }
-        precondition(restartActivity == .restartingLine, "E21 reverse: restart not running: \(String(describing: restartActivity))")
-        let reverse = FakeQuit(live: identity, accepts: true, quitsOnTerminate: true)
-        let reverseResult = await coordinator.quitApp(fixedTarget, using: reverse)
-        let reverseTerminates = await reverse.log.terminateCalls
-        precondition(reverseResult == nil && reverseTerminates == 0, "E21 reverse: quit ran during restart")
-        await restartGate.release()
-        let restartResult = await slowRestart.value
-        precondition(restartResult == .notRunning, "E21 reverse: restart finishes after release")
-        let idleAfter = await MainActor.run { coordinator.activity }
-        precondition(idleAfter == nil, "E21 reverse: coordinator still busy")
     }
 
     static func testAdvisor() {
