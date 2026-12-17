@@ -112,6 +112,16 @@ private actor LineLog {
     func note() { calls += 1 }
 }
 
+private struct BlockedLineControl: LineControl {
+    let log = LineLog()
+    let gate: ReleaseGate
+    func sample() async -> LineSample? { await log.note(); await gate.wait(); return nil }
+    func identity(pid: Int32) async -> LineIdentity? { nil }
+    func requestTerminate(pid: Int32, expected: LineIdentity) async -> Bool { false }
+    func openApp(at url: URL) async -> Bool { false }
+    func sleep(_ seconds: Double) async {}
+}
+
 private struct IdleLineControl: LineControl {
     let log = LineLog()
     func sample() async -> LineSample? { await log.note(); return nil }
@@ -397,6 +407,26 @@ enum MemoryUsageTests {
 
         let restart = await coordinator.restartLine(using: line)
         precondition(restart == .notRunning, "E21 restart works once idle")
+
+        let restartGate = ReleaseGate()
+        let blockedLine = BlockedLineControl(gate: restartGate)
+        let slowRestart = Task { await coordinator.restartLine(using: blockedLine) }
+        var restartWaited = 0
+        while await MainActor.run(body: { coordinator.activity }) != .restartingLine && restartWaited < 500 {
+            try? await Task.sleep(for: .milliseconds(10))
+            restartWaited += 1
+        }
+        let restartActivity = await MainActor.run { coordinator.activity }
+        precondition(restartActivity == .restartingLine, "E21 reverse: restart not running: \(String(describing: restartActivity))")
+        let reverse = FakeQuit(live: identity, accepts: true, quitsOnTerminate: true)
+        let reverseResult = await coordinator.quitApp(fixedTarget, using: reverse)
+        let reverseTerminates = await reverse.log.terminateCalls
+        precondition(reverseResult == nil && reverseTerminates == 0, "E21 reverse: quit ran during restart")
+        await restartGate.release()
+        let restartResult = await slowRestart.value
+        precondition(restartResult == .notRunning, "E21 reverse: restart finishes after release")
+        let idleAfter = await MainActor.run { coordinator.activity }
+        precondition(idleAfter == nil, "E21 reverse: coordinator still busy")
     }
 
     static func testAdvisor() {

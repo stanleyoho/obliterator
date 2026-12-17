@@ -37,6 +37,7 @@ final class LineModel: ObservableObject {
 
     var isRestarting: Bool { coordinator.activity == .restartingLine }
     var isBusy: Bool { coordinator.activity != nil }
+    var activity: ActionCoordinator.Activity? { coordinator.activity }
 
     // Increasing request ids: an older request finishing late must not overwrite a newer one.
     private var healthRequest = 0
@@ -90,8 +91,8 @@ final class LineModel: ObservableObject {
         Task {
             if let result = await coordinator.restartLine(using: SystemLineControl()) {
                 restartResult = result
+                refresh()
             }
-            refresh()
         }
     }
 
@@ -107,8 +108,8 @@ final class LineModel: ObservableObject {
         Task {
             if let result = await coordinator.quitApp(target, using: SystemAppQuitControl()) {
                 quitResult = result
+                refresh()
             }
-            refresh()
         }
     }
 
@@ -218,7 +219,7 @@ struct LineView: View {
                 ForEach(advice.limitedHelp) { group in
                     Text(verbatim: "• \(group.name): \(formatMemory(group.bytes))").font(.callout)
                 }
-                Text("These use more memory than LINE. Quit them from the memory list below.")
+                Text("These use more memory than LINE. Apps with a Quit button can be quit from the memory list below; background processes have no Quit button.")
                     .font(.callout)
             } else if !advice.recommended {
                 Label("Below the restart-recommendation thresholds", systemImage: "checkmark.circle").font(.callout)
@@ -297,6 +298,12 @@ struct LineView: View {
     private var memorySection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Apps Using the Most Memory (read-only list)").font(.headline)
+            if case .quitting(let pid) = model.activity, let name = model.quitTarget?.name, model.quitTarget?.pid == pid {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Quitting \(name), waiting up to 10 seconds…").font(.callout).foregroundStyle(.secondary)
+                }
+            }
             Text("Memory is each app's physical footprint, summed over the app's own processes. Quit works like ⌘Q and never forces an app to quit.")
                 .font(.callout).foregroundStyle(.secondary)
             if let report = model.memory {

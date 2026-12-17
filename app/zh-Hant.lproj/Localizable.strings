@@ -171,7 +171,7 @@
 "Quit this app?" = "結束這個 App？";
 "Quit" = "結束";
 "Memory pressure is high, but restarting LINE will help little" = "記憶體壓力偏高，但重新啟動 LINE 幫助有限";
-"These use more memory than LINE. Quit them from the memory list below." = "這些 App 佔用的記憶體比 LINE 多，請到下方的記憶體清單結束它們。";
+"These use more memory than LINE. Apps with a Quit button can be quit from the memory list below; background processes have no Quit button." = "這些 App 佔用的記憶體比 LINE 多。下方記憶體清單裡有「結束」按鈕的 App 可以直接結束；背景程序沒有結束按鈕。";
 "Apps Using the Most Memory (read-only list)" = "吃記憶體的 App（唯讀清單）";
 "Memory is each app's physical footprint, summed over the app's own processes. Quit works like ⌘Q and never forces an app to quit." = "記憶體是各 App 自己的程序的實體記憶體用量加總。「結束」的效果等同 ⌘Q，不會強制結束 App。";
 "Could not read the process list." = "讀不到程序清單。";
@@ -187,3 +187,4 @@
 "%@ quit (it was using %@)" = "「%@」已結束（結束前使用 %@）";
 "Before quit" = "結束前";
 "After quit" = "結束後";
+"Quitting %@, waiting up to 10 seconds…" = "正在結束 %@，最多等 10 秒…";
