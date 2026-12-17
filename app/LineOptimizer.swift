@@ -127,6 +127,7 @@ enum LineTopParser {
 struct RestartAdvice: Equatable, Sendable {
     var recommended: Bool
     var reasons: [String]
+    var limitedHelp: [MemoryGroup] = []
 }
 
 enum LineAdvisor {
@@ -134,8 +135,9 @@ enum LineAdvisor {
     /// When compressed memory is unreadable, only the pressure condition applies.
     /// The thresholds come from an unverified hypothesis in docs/research/line-lag.md.
     static func advice(uptime: TimeInterval, footprint: Int64?, compressed: Int64?,
-                       pressureLevel: Int?) -> RestartAdvice {
+                       pressureLevel: Int?, groups: [MemoryGroup]? = nil) -> RestartAdvice {
         var reasons: [String] = []
+        var limitedHelp: [MemoryGroup] = []
         if let compressed, let footprint, footprint > 0,
            uptime >= LineThresholds.restartUptimeHours * 3600 {
             let ratio = Double(compressed) / Double(footprint)
@@ -148,10 +150,20 @@ enum LineAdvisor {
             }
         }
         if let pressureLevel, pressureLevel >= LineThresholds.restartPressureLevel {
-            let pressure = pressureName(pressureLevel)
-            reasons.append(String(localized: "System memory pressure is \(pressure) (threshold: Warning or above)"))
+            let bigger = groupsBiggerThanLine(groups)
+            if bigger.isEmpty {
+                let pressure = pressureName(pressureLevel)
+                reasons.append(String(localized: "System memory pressure is \(pressure) (threshold: Warning or above)"))
+            } else {
+                limitedHelp = Array(bigger.prefix(2))
+            }
         }
-        return RestartAdvice(recommended: !reasons.isEmpty, reasons: reasons)
+        return RestartAdvice(recommended: !reasons.isEmpty, reasons: reasons, limitedHelp: limitedHelp)
+    }
+
+    static func groupsBiggerThanLine(_ groups: [MemoryGroup]?) -> [MemoryGroup] {
+        guard let groups, let line = groups.filter(\.isLine).map(\.bytes).max() else { return [] }
+        return groups.filter { !$0.isLine && $0.bytes > line }.sorted(by: MemoryGroup.precedes)
     }
 
     static func pressureName(_ level: Int) -> String {

@@ -6,7 +6,7 @@ Issues and pull requests are welcome.
 
 Requires an Apple silicon (arm64) Mac with macOS 14 or later, a Swift 6 toolchain with `clang` (Xcode or the Apple Command Line Tools; check with `swiftc --version`, it must report Swift 6 or later) and Python 3.11 or later. The `/usr/bin/python3` that ships with macOS (3.9) is too old for the tests.
 
-Run everything (build, Python tests, the 7 Swift test programs, localization checks and release script self-tests) with:
+Run everything (build, Python tests, the 8 Swift test programs, localization checks and release script self-tests) with:
 
 ```zsh
 scripts/ci.sh
@@ -31,7 +31,8 @@ python3 -B -m unittest discover -s .
 Swift test programs. Each line compiles one test program into your temporary folder and runs it:
 
 ```zsh
-T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/LineOptimizer.swift app/tests/LineTests.swift -o "$T/ob-line-tests" && "$T/ob-line-tests"
+T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/MemoryUsage.swift app/LineOptimizer.swift app/tests/LineTests.swift -o "$T/ob-line-tests" && "$T/ob-line-tests"
+T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/MemoryUsage.swift app/LineOptimizer.swift app/tests/MemoryUsageTests.swift -o "$T/ob-memory-tests" && "$T/ob-memory-tests"
 T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/HistoryTests.swift -o "$T/ob-history-tests" && "$T/ob-history-tests"
 T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/EnginePrivacyTests.swift -o "$T/ob-privacy-tests" && "$T/ob-privacy-tests"
 T="${TMPDIR:-/tmp}"; swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/LocalizationTests.swift -o "$T/ob-localization-tests" && "$T/ob-localization-tests"

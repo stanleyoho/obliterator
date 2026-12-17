@@ -12,8 +12,11 @@ scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
 
-swiftc -swift-version 6 app/LineOptimizer.swift app/tests/LineTests.swift -o "$scratch/LineTests"
+swiftc -swift-version 6 app/MemoryUsage.swift app/LineOptimizer.swift app/tests/LineTests.swift -o "$scratch/LineTests"
 "$scratch/LineTests"
+
+swiftc -swift-version 6 app/MemoryUsage.swift app/LineOptimizer.swift app/tests/MemoryUsageTests.swift -o "$scratch/MemoryUsageTests"
+"$scratch/MemoryUsageTests"
 
 swiftc -swift-version 6 app/EngineClient.swift app/HistoryStore.swift app/tests/HistoryTests.swift -o "$scratch/HistoryTests"
 "$scratch/HistoryTests"

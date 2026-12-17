@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review the cleanup list before anything moves; files move to the Trash, never deleted directly.
 - History with one-by-one restore. If a file already exists at the original path, both files are kept.
 - LINE optimization: a read-only health check, a restart recommendation, a safe LINE restart that never forces LINE to quit, cache-clearing instructions and LINE folder sizes.
+- LINE optimization also lists the apps using the most memory (read-only) with a Quit button that asks an app to quit normally (same as ⌘Q) and never forces it, and no longer recommends restarting LINE for memory pressure alone when other apps use more memory than LINE.
 - The app includes its own Python, so you do not need to install Python to use it.
 - English interface with Traditional Chinese translation, following your macOS language. The command-line tool accepts `--lang en|zh-Hant`.
 
