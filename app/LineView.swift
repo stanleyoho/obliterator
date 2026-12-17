@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // LINE optimisation pane: read-only health check, normal-quit restart, folder sizes.
@@ -17,10 +18,25 @@ final class LineModel: ObservableObject {
     @Published var isSampling = false
     @Published var capacity: FolderSizeReport?
     @Published var isCalculating = false
-    @Published var isRestarting = false
     @Published var restartResult: LineRestartResult?
     @Published var showRestartConfirm = false
     @Published var lineAppURL: URL?
+    @Published var memory: MemoryReport?
+    @Published var quitResult: AppQuitResult?
+    @Published var quitTarget: MemoryGroup?
+    @Published var showQuitConfirm = false
+
+    private let coordinator = ActionCoordinator()
+    private var coordinatorObservation: AnyCancellable?
+
+    init() {
+        coordinatorObservation = coordinator.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
+    var isRestarting: Bool { coordinator.activity == .restartingLine }
+    var isBusy: Bool { coordinator.activity != nil }
 
     // Increasing request ids: an older request finishing late must not overwrite a newer one.
     private var healthRequest = 0
@@ -36,13 +52,17 @@ final class LineModel: ObservableObject {
             // Fresh lookup each time: LINE's pid changes after a restart.
             let line = await LineSampler.sample()
             let machine = await Task.detached { MachineSample.current() }.value
+            let apps = MemoryUsage.regularApps()
+            let usage = await Task.detached { MemoryUsage.sample(apps: apps) }.value
             guard request == healthRequest else { return }
             var advice: RestartAdvice?
             if let line {
                 advice = LineAdvisor.advice(uptime: line.uptime, footprint: line.footprintBytes,
-                                            compressed: line.compressedBytes, pressureLevel: machine.pressureLevel)
+                                            compressed: line.compressedBytes, pressureLevel: machine.pressureLevel,
+                                            groups: usage.adviceGroups)
             }
             restartResult = restartResult?.updated(with: line)
+            memory = usage
             health = Health(line: line, machine: machine, takenAt: Date(), advice: advice)
             isSampling = false
         }
@@ -65,13 +85,29 @@ final class LineModel: ObservableObject {
     }
 
     func restart() {
-        guard !isRestarting else { return }
-        isRestarting = true
+        guard !isBusy else { return }
         restartResult = nil
         Task {
-            let result = await LineRestarter.restart(using: SystemLineControl())
-            restartResult = result
-            isRestarting = false
+            if let result = await coordinator.restartLine(using: SystemLineControl()) {
+                restartResult = result
+            }
+            refresh()
+        }
+    }
+
+    func requestQuit(_ group: MemoryGroup) {
+        guard !isBusy else { return }
+        quitTarget = group
+        showQuitConfirm = true
+    }
+
+    func confirmQuit() {
+        guard !isBusy, let target = quitTarget else { return }
+        quitResult = nil
+        Task {
+            if let result = await coordinator.quitApp(target, using: SystemAppQuitControl()) {
+                quitResult = result
+            }
             refresh()
         }
     }
@@ -97,6 +133,7 @@ struct LineView: View {
                 header
                 healthSection
                 restartSection
+                memorySection
                 cacheGuideSection
                 capacitySection
             }
@@ -113,6 +150,12 @@ struct LineView: View {
         } message: {
             Text("Do not restart during a call or file transfer. LINE quits normally (same as ⌘Q), never by force. If LINE is waiting for your response, the restart stops.")
         }
+        .alert("Quit this app?", isPresented: $model.showQuitConfirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Quit") { model.confirmQuit() }
+        } message: {
+            Text(verbatim: model.quitTarget.map(quitConfirmMessage) ?? "")
+        }
     }
 
     private var header: some View {
@@ -121,7 +164,7 @@ struct LineView: View {
             Spacer()
             if model.isSampling { ProgressView().controlSize(.small) }
             Button("Refresh", systemImage: "arrow.clockwise") { model.refresh() }
-                .disabled(model.isRestarting)
+                .disabled(model.isBusy)
                 .accessibilityIdentifier("line-refresh")
         }
     }
@@ -168,7 +211,16 @@ struct LineView: View {
                 Label("Restarting LINE is recommended", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
                 ForEach(advice.reasons, id: \.self) { Text(verbatim: "• \($0)").font(.callout) }
-            } else {
+            }
+            if !advice.limitedHelp.isEmpty {
+                Label("Memory pressure is high, but restarting LINE will help little", systemImage: "info.circle.fill")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                ForEach(advice.limitedHelp) { group in
+                    Text(verbatim: "• \(group.name): \(formatMemory(group.bytes))").font(.callout)
+                }
+                Text("These use more memory than LINE. Quit them from the memory list below.")
+                    .font(.callout)
+            } else if !advice.recommended {
                 Label("Below the restart-recommendation thresholds", systemImage: "checkmark.circle").font(.callout)
             }
             if compressedUnreadable {
@@ -190,7 +242,7 @@ struct LineView: View {
                 Button("Restart LINE", systemImage: "arrow.triangle.2.circlepath") {
                     model.showRestartConfirm = true
                 }
-                .disabled(model.isRestarting || model.health?.line == nil)
+                .disabled(model.isBusy || model.health?.line == nil)
                 .accessibilityIdentifier("line-restart")
                 if model.isRestarting {
                     ProgressView().controlSize(.small)
@@ -235,6 +287,113 @@ struct LineView: View {
                         Text("Compressed")
                         Text(before.compressedBytes.map(formatMemory) ?? unavailable)
                         Text(after.compressedBytes.map(formatMemory) ?? unavailable)
+                    }
+                }
+                .font(.callout.monospacedDigit())
+            }
+        }
+    }
+
+    // MARK: memory hogs
+
+    private var memorySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Apps Using the Most Memory (read-only list)").font(.headline)
+            Text("Memory is each app's physical footprint, summed over the app's own processes. Quit works like ⌘Q and never forces an app to quit.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let report = model.memory {
+                if report.listUnavailable {
+                    Text("Could not read the process list.").font(.callout)
+                } else {
+                    ForEach(report.shown) { memoryRow($0) }
+                    if let rest = report.rest {
+                        Text("Other \(rest.count) groups, \(formatMemory(rest.bytes)) in total")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    let unreadable = report.unreadableCount
+                    Text("\(unreadable) processes could not be read (other users or the system) and are not counted.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let result = model.quitResult { quitResultView(result) }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Sampling").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .sectionStyle()
+    }
+
+    private func memoryRow(_ group: MemoryGroup) -> some View {
+        let count = group.processCount
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(verbatim: group.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    if group.isBackground {
+                        Text("Background process").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text("Processes: \(count)").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(formatMemory(group.bytes)).font(.callout.monospacedDigit())
+            quitControl(for: group).frame(width: 150, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private func quitControl(for group: MemoryGroup) -> some View {
+        switch group.quitEligibility(ownPid: ProcessInfo.processInfo.processIdentifier,
+                                     ownBundleIdentifier: Bundle.main.bundleIdentifier) {
+        case .allowed:
+            Button("Quit") { model.requestQuit(group) }
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("memory-quit-\(group.pid)")
+        case .useLineRestart:
+            Text("Use Restart LINE above").font(.caption).foregroundStyle(.secondary)
+        case .unavailable:
+            EmptyView()
+        }
+    }
+
+    private func quitConfirmMessage(_ target: MemoryGroup) -> String {
+        let name = target.name
+        return String(localized: "Quit \(name), which is using \(formatMemory(target.bytes))? This is the same as ⌘Q. If the app has unsaved work it asks you itself, and Obliterator never forces it to quit.")
+    }
+
+    @ViewBuilder private func quitResultView(_ result: AppQuitResult) -> some View {
+        switch result {
+        case .identityChanged(let name):
+            Label(String(localized: "\(name) has already quit or was replaced by another process. Nothing was sent."),
+                  systemImage: "exclamationmark.circle")
+                .font(.callout).foregroundStyle(.orange)
+        case .refused(let name):
+            Label(String(localized: "\(name) declined to quit."), systemImage: "exclamationmark.circle")
+                .font(.callout).foregroundStyle(.orange)
+        case .stillRunning(let name):
+            Label(String(localized: "\(name) is still running. It may be asking whether to save; check its window."),
+                  systemImage: "hourglass")
+                .font(.callout).foregroundStyle(.orange)
+        case .quit(let name, let beforeBytes, let before, let after):
+            VStack(alignment: .leading, spacing: 6) {
+                Label(String(localized: "\(name) quit (it was using \(formatMemory(beforeBytes)))"),
+                      systemImage: "checkmark.circle.fill").font(.callout.weight(.medium))
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 4) {
+                    GridRow {
+                        Color.clear.frame(width: 1, height: 1)
+                        Text("Before quit").font(.caption).foregroundStyle(.secondary)
+                        Text("After quit").font(.caption).foregroundStyle(.secondary)
+                    }
+                    GridRow {
+                        Text("Swap used")
+                        Text(before.swapUsed.map { formatMemory(Int64(clamping: $0)) } ?? unavailable)
+                        Text(after.swapUsed.map { formatMemory(Int64(clamping: $0)) } ?? unavailable)
+                    }
+                    GridRow {
+                        Text("Memory pressure")
+                        Text(before.pressureLevel.map(LineAdvisor.pressureName) ?? unavailable)
+                        Text(after.pressureLevel.map(LineAdvisor.pressureName) ?? unavailable)
                     }
                 }
                 .font(.callout.monospacedDigit())
