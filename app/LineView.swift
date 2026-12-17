@@ -294,8 +294,6 @@ struct LineView: View {
         }
     }
 
-    // MARK: memory hogs
-
     private var memorySection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Apps Using the Most Memory (read-only list)").font(.headline)
