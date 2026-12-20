@@ -239,8 +239,9 @@ enum UpdateCheckerTests {
     static func testNoSecondRequestWhileInFlight() async {
         let rig = Rig()
         let gate = Gate()
+        let stub = rig.stub
         rig.stub.handler = { _ in
-            await gate.wait()
+            if stub.requests.count == 1 { await gate.wait() }
             return UpdateHTTPResponse(status: 200, body: releaseJSON())
         }
         let first = Task { @MainActor in await rig.checker.checkIfDue() }
@@ -255,8 +256,9 @@ enum UpdateCheckerTests {
 
         let twin = Rig()
         let twinGate = Gate()
+        let twinStub = twin.stub
         twin.stub.handler = { _ in
-            await twinGate.wait()
+            if twinStub.requests.count == 1 { await twinGate.wait() }
             return UpdateHTTPResponse(status: 200, body: releaseJSON())
         }
         async let a: Void = twin.checker.checkIfDue()
