@@ -85,7 +85,7 @@ xattr -dr com.apple.quarantine /Applications/Obliterator.app
 
 ## 資料與隱私
 
-**不連網**：App 和掃描引擎不會自己連上網路。沒有帳號，沒有遙測。App 裡唯一的網址是 LINE 說明頁的連結，只有你點了才會用瀏覽器打開。
+**網路**：掃描引擎不會自己連上網路。沒有帳號，沒有遙測。LINE 說明頁的連結只有你點了才會用瀏覽器打開。App 本身只會送出一種請求：預設開啟的更新檢查，最多每 24 小時一次（同時開兩個 App 時，各自可能檢查一次），向 `api.github.com` 送出 `GET` 讀取最新版本。GitHub 看得到你的連線 IP 與 `User-Agent` 標頭，其中含有 Obliterator 的版本號。不會送出任何檔案或個人資料。要關閉，請選 Obliterator → Settings…（⌘,），取消勾選「Check for updates automatically」；關閉後 App 不會送出任何請求。更新橫幅上的 Download 按鈕只有在你點擊時才會用瀏覽器打開網址。
 
 **掃描讀什麼**：掃描讀取檔案的中繼資料（名稱、大小、日期、屬性）。為了找出重複檔案，也會讀取檔案內容計算 SHA-256。結果只留在你的 Mac 上。
 
@@ -123,7 +123,7 @@ App 和命令列工具都在你這個使用者的 Darwin 暫存目錄放一個�
 python3 cleaner.py scan
 python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
 R="$(mktemp -d)/downloads-audit.json"
-(umask 077 && python3 cleaner.py scan --format json > "$R")
+(umask 077 && python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices --format json > "$R")
 ```
 
 沒有指定資料夾時，`scan` 掃描 `~/Downloads`。`--protect` 指定永遠不列入清理的資料夾。JSON 報告會列出你的檔案路徑，所以範例把它存在 `mktemp -d` 建立的新資料夾，並在子 shell 裡套用 `umask 077` 寫入：資料夾和報告都只有你能讀。在同一個終端機視窗裡，下方的 `trash` 沿用同一個 `"$R"`。

@@ -14,11 +14,16 @@ struct FileCleanerApp: App {
         for: .applicationSupportDirectory, in: .userDomainMask
     ).first?.appendingPathComponent("MacFileCleaner/Receipts", isDirectory: true))
 
+    @StateObject private var updates = UpdateModel()
+
     var body: some Scene {
         Window("Obliterator", id: "cleaner") {
-            ContentView(engine: engine, initialRoots: roots)
+            ContentView(engine: engine, initialRoots: roots, updates: updates)
         }
         .defaultSize(width: 1160, height: 760)
         .windowResizability(.contentMinSize)
+        Settings {
+            SettingsView(updates: updates)
+        }
     }
 }
