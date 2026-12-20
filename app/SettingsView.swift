@@ -83,7 +83,7 @@ struct SettingsView: View {
                 get: { updates.enabled },
                 set: { updates.setEnabled($0) }
             ))
-            Text("Once a day, Obliterator asks GitHub for the latest release. No personal data is sent.")
+            Text("At most once a day, Obliterator asks GitHub for the latest release. No personal data is sent.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Text("Version \(name)")
@@ -91,6 +91,8 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
+        .scrollDisabled(true)
+        .scrollIndicators(.never)
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
     }

@@ -192,5 +192,5 @@
 "Download" = "下載";
 "Skip This Version" = "略過此版本";
 "Check for updates automatically" = "自動檢查更新";
-"Once a day, Obliterator asks GitHub for the latest release. No personal data is sent." = "Obliterator 每天最多向 GitHub 詢問一次最新版本，不會傳送任何個人資料。";
+"At most once a day, Obliterator asks GitHub for the latest release. No personal data is sent." = "Obliterator 每天最多向 GitHub 詢問一次最新版本，不會傳送任何個人資料。";
 "Version %@" = "版本 %@";
