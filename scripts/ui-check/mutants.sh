@@ -1,12 +1,13 @@
 #!/bin/bash
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
+project=$(cd "$(dirname "$0")/../.." && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ui-check.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 for mutant in m1 m2 m3 m4 m5 m6; do
     mkdir "$scratch/$mutant"
-    cp "$here/"*.swift "$here/"*.py "$scratch/$mutant/"
-    /usr/bin/python3 -I -B - "$scratch/$mutant" "$mutant" <<'PY'
+    git -C "$project" archive HEAD scripts/ui-check | tar -xf - -C "$scratch/$mutant"
+    dir="$scratch/$mutant/scripts/ui-check"
+    /usr/bin/python3 -I -B - "$dir" "$mutant" <<'PY'
 import sys
 from pathlib import Path
 directory, mutant = Path(sys.argv[1]), sys.argv[2]
@@ -26,7 +27,6 @@ source = source.replace(old, new)
 print(mutant, "after", source.count(old))
 path.write_text(source)
 PY
-    dir="$scratch/$mutant"
     mode=compare
     if [[ $mutant =~ ^m[123]$ ]]; then
         mode=gui

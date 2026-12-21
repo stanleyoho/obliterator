@@ -115,7 +115,9 @@ def comparisons():
             if number == 0:
                 assert run() == 0 and base.exists() and current["new_violations"] == 0
             elif number == 1:
-                for invalid in ("{", "{}", '{"head_sha":"x","results":{}}', '{"head_sha":"x","results":[{"route":1}]}'):
+                invalid_type = report()
+                invalid_type["results"][0]["viewport"] = 1
+                for invalid in ("{", "{}", '{"head_sha":"x","results":{}}', json.dumps(invalid_type)):
                     base.write_text(invalid)
                     error(str(base))
                     assert base.read_text() == invalid
@@ -135,7 +137,9 @@ def comparisons():
                 error({4: "基準過期", 5: "基準畫面不同", 6: "基準環境不同"}[number])
             elif number == 7:
                 out.mkdir()
-                base = out / "ui-check.json"
+                alias = root / "alias"
+                alias.symlink_to(out)
+                base = alias / "ui-check.json"
                 error("基準不得是輸出檔")
             elif number == 8:
                 out.write_text("file")

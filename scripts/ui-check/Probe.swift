@@ -214,6 +214,11 @@ case "settings":
     let _: AXUIElement = waitFor("Settings window") { (attr(root, kAXWindowsAttribute) as [AXUIElement]?)?.first { (box($0)?.width ?? 0) == 440 } }
 case "window":
     print(windowID(pid, window))
+case "snapshot":
+    stable(window)
+    let frame = box(window)!
+    let snapshot = "\(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))\n\(windowID(pid, window))"
+    try snapshot.write(toFile: args[3], atomically: true, encoding: .utf8)
 case "quit":
     guard running.terminate() else { fail("Cannot quit") }
 case "measure":
@@ -239,31 +244,27 @@ case "measure":
     }
     stable(scope)
     let (violations, candidates, counts) = measure(root, scope, route == "line")
-    let captureWindow: AXUIElement
+    let actual: String
+    let captureID: Int?
     if route == "confirm" {
-        captureWindow = waitFor("main window") {
-            var ancestor: AXUIElement? = scope
-            while let element = ancestor {
-                if role(element) == kAXWindowRole, (box(element)?.width ?? 0) >= 950 { return element }
-                ancestor = attr(element, kAXParentAttribute)
-            }
-            if let main: AXUIElement = attr(root, kAXMainWindowAttribute), (box(main)?.width ?? 0) >= 950 { return main }
-            return tree(root).first { role($0) == kAXWindowRole && (box($0)?.width ?? 0) >= 950 }
-        }
+        let snapshot = try String(contentsOfFile: args[8], encoding: .utf8).split(separator: "\n")
+        actual = String(snapshot[0])
+        captureID = Int(snapshot[1])
     } else {
-        captureWindow = window
+        let frame = box(window)!
+        actual = "\(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))"
+        captureID = route == "line" || route == "fixture" ? nil : windowID(pid, window)
     }
-    let frame = box(captureWindow)!
     let screenshot: String? = route == "line" || route == "fixture" ? nil : "ui-check/\(route)-\(locale)-\(viewport).png"
     if let screenshot {
         let capture = Process()
         capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-x", "-o", "-l", String(windowID(pid, captureWindow)), args[7] + "/" + screenshot]
+        capture.arguments = ["-x", "-o", "-l", String(captureID!), args[7] + "/" + screenshot]
         try capture.run()
         capture.waitUntilExit()
         guard capture.terminationStatus == 0 else { fail("capture failed") }
     }
-    let result = Result(route: route, locale: locale, viewport: viewport, actual: "\(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))", screenshot: screenshot, violations: violations, candidates: candidates, counts: route == "line" ? counts : nil)
+    let result = Result(route: route, locale: locale, viewport: viewport, actual: actual, screenshot: screenshot, violations: violations, candidates: candidates, counts: route == "line" ? counts : nil)
     try JSONEncoder().encode(result).write(to: URL(fileURLWithPath: args[6]))
 default: fail("Unknown action")
 }

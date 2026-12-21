@@ -49,6 +49,8 @@ if [[ $command == baseline ]]; then
 fi
 if [[ $command == check ]]; then
     /usr/bin/python3 -I -B "$here/compare.py" paths
+    UI_CHECK_HEAD_SHA=${UI_CHECK_HEAD_SHA:-$(git -C "$project" rev-parse HEAD)}
+    export UI_CHECK_HEAD_SHA
 fi
 if pgrep -x FileCleaner >/dev/null || pgrep -x UICheckFixture >/dev/null; then
     echo "FileCleaner 已在執行" >&2
@@ -82,7 +84,6 @@ if [[ $command == launch ]]; then
     pid=
     exit 0
 fi
-export UI_CHECK_HEAD_SHA=${UI_CHECK_HEAD_SHA:-$(git -C "$project" rev-parse HEAD)}
 mkdir -p "$UI_CHECK_OUT/ui-check"
 results=()
 dimensions=(950x580 1160x760 1440x900)
@@ -97,48 +98,53 @@ probe() {
 screen() {
     local route=$1 viewport=$2 result="$scratch/$1-$locale-$2.json"
     if [[ $route == line ]]; then echo "line measurement begin"; fi
-    probe measure "$route" "$locale" "$viewport" "$result" "$UI_CHECK_OUT"
+    if [[ $route == confirm ]]; then
+        probe measure "$route" "$locale" "$viewport" "$result" "$UI_CHECK_OUT" "$scratch/confirm-window"
+    else
+        probe measure "$route" "$locale" "$viewport" "$result" "$UI_CHECK_OUT"
+    fi
     if [[ $route == line ]]; then echo "line measurement end"; fi
     results+=("$result")
 }
 perform_scan() {
-    probe press start-scan
-    probe press pick-sample-footage.mov
-    probe press pick-sample-installer.dmg
+    probe press start-scan scan "$locale" 950x580
+    probe press pick-sample-footage.mov scan "$locale" 950x580
+    probe press pick-sample-installer.dmg scan "$locale" 950x580
 }
 launch en
 for viewport in "${dimensions[@]}"; do
-    probe resize "$viewport"
+    probe resize "$viewport" home "$locale"
     screen home "$viewport"
 done
 perform_scan
 for viewport in "${dimensions[@]}"; do
-    probe resize "$viewport"
+    probe resize "$viewport" scan "$locale"
     screen scan "$viewport"
 done
 for viewport in "${dimensions[@]}"; do
-    probe resize "$viewport"
-    probe press review-selection
+    probe resize "$viewport" confirm "$locale"
+    probe snapshot "$scratch/confirm-window" confirm "$locale" "$viewport"
+    probe press review-selection confirm "$locale" "$viewport"
     screen confirm "$viewport"
-    probe cancel
+    probe cancel confirm "$locale" "$viewport"
 done
 for route in history line; do
-    probe select "category-$route"
+    probe select "category-$route" "$route" "$locale" 950x580
     for viewport in "${dimensions[@]}"; do
-        probe resize "$viewport"
+        probe resize "$viewport" "$route" "$locale"
         screen "$route" "$viewport"
     done
 done
 stop
 launch en
-probe resize 1160x760
-probe settings
+probe resize 1160x760 settings en
+probe settings settings en 1160x760
 screen settings 1160x760
 stop
 launch zh-Hant
 perform_scan
 for viewport in "${dimensions[@]}"; do
-    probe resize "$viewport"
+    probe resize "$viewport" scan "$locale"
     screen scan "$viewport"
 done
 stop

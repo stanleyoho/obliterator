@@ -91,7 +91,7 @@ if [[ $rc == 0 ]]; then
     cat "$scratch/check.log"
     record 5 "$rc" check
     /usr/bin/python3 -I -B - "$scratch" <<'PY' || failed=1
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 out = Path(os.environ["UI_CHECK_OUT"])
@@ -100,7 +100,18 @@ data = json.loads((out / "ui-check.json").read_text())
 rows = data["results"]
 line = [r for r in rows if r["route"] == "line"]
 other = [r for r in rows if r["route"] != "line"]
-missing = sum(subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(out / r["screenshot"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0 for r in other)
+missing = size_mismatch = 0
+for row in other:
+    image = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(out / row["screenshot"])], capture_output=True, text=True)
+    pixels = re.findall(r"pixel(?:Width|Height): (\d+)", image.stdout)
+    if image.returncode != 0 or len(pixels) != 2:
+        missing += 1
+        continue
+    width, height = map(int, row["actual"].split("x"))
+    pixel_width, pixel_height = map(int, pixels)
+    scale = round(pixel_width / width)
+    if scale < 1 or abs(pixel_width - width * scale) > 2 or abs(pixel_height - height * scale) > 2:
+        size_mismatch += 1
 line_png = sum("line" in p.name.lower() for p in root.rglob("*.png"))
 line_text = 0
 segments = 0
@@ -114,11 +125,11 @@ for log in ("baseline.log", "check.log"):
             active = False
         elif active:
             line_text += 1
-ok = (len(rows) == 19 and len(line) == 3 and missing == line_png == line_text == data["new_violations"] == 0 and segments == 6
+ok = (len(rows) == 19 and len(line) == 3 and missing == size_mismatch == line_png == line_text == data["new_violations"] == 0 and segments == 6
       and all(r["actual"] for r in rows) and all(r["screenshot"] is None and not r["violations"] and not r["candidates"] and len(r["counts"]) == 4 for r in line)
       and sum(r["route"] == "history" for r in rows) == 3 and base["head_sha"] == subprocess.check_output(["git","rev-parse","833b7ca"],text=True).strip()
       and data["viewports"] == ["950x580","1160x760","1440x900"] and "建立基準" in (root / "baseline.log").read_text())
-print(f"AC5 rc={int(not ok)} results={len(rows)} new_violations={data['new_violations']} missing_png={missing} line_png={line_png} line_text={line_text}")
+print(f"AC5 rc={int(not ok)} results={len(rows)} new_violations={data['new_violations']} missing_png={missing} line_png={line_png} line_text={line_text} size_mismatch={size_mismatch}")
 sys.exit(not ok)
 PY
     mkdir "$scratch/variant"
@@ -137,7 +148,7 @@ print("AC6 after", s.count(new))
 p.write_text(s)
 PY
     rc=0
-    UI_CHECK_OUT="$scratch/mutated" "$scratch/variant/scripts/ui-check/ui-check.sh" check > "$scratch/variant.log" 2>&1 || rc=$?
+    UI_CHECK_HEAD_SHA="$(git rev-parse HEAD)" UI_CHECK_OUT="$scratch/mutated" "$scratch/variant/scripts/ui-check/ui-check.sh" check > "$scratch/variant.log" 2>&1 || rc=$?
     cat "$scratch/variant.log"
     if [[ $rc == 1 ]]; then
         /usr/bin/python3 -I -B - "$scratch/mutated/ui-check.json" "$scratch/variant.log" <<'PY' || failed=1
