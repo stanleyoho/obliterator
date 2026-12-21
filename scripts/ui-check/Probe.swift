@@ -239,12 +239,26 @@ case "measure":
     }
     stable(scope)
     let (violations, candidates, counts) = measure(root, scope, route == "line")
-    let frame = box(window)!
+    let captureWindow: AXUIElement
+    if route == "confirm" {
+        captureWindow = waitFor("main window") {
+            var ancestor: AXUIElement? = scope
+            while let element = ancestor {
+                if role(element) == kAXWindowRole, (box(element)?.width ?? 0) >= 950 { return element }
+                ancestor = attr(element, kAXParentAttribute)
+            }
+            if let main: AXUIElement = attr(root, kAXMainWindowAttribute), (box(main)?.width ?? 0) >= 950 { return main }
+            return tree(root).first { role($0) == kAXWindowRole && (box($0)?.width ?? 0) >= 950 }
+        }
+    } else {
+        captureWindow = window
+    }
+    let frame = box(captureWindow)!
     let screenshot: String? = route == "line" || route == "fixture" ? nil : "ui-check/\(route)-\(locale)-\(viewport).png"
     if let screenshot {
         let capture = Process()
         capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-x", "-o", "-l", String(windowID(pid, window)), args[7] + "/" + screenshot]
+        capture.arguments = ["-x", "-o", "-l", String(windowID(pid, captureWindow)), args[7] + "/" + screenshot]
         try capture.run()
         capture.waitUntilExit()
         guard capture.terminationStatus == 0 else { fail("capture failed") }
