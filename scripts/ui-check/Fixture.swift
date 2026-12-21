@@ -28,12 +28,21 @@ struct Fixture: View {
                         Text("Same").font(.system(size: 11))
                     }
                 case "row overflow":
-                    HStack { Text("Wide content").frame(width: 700, alignment: .leading).accessibilityIdentifier("wide") }.fixedSize()
+                    Color.clear.frame(height: 20).overlay(alignment: .leading) {
+                        HStack {
+                            Text("Wide content").frame(width: 700, alignment: .leading)
+                                .background(.blue.opacity(0.1)).accessibilityIdentifier("wide")
+                        }.fixedSize()
+                    }
                 case "vertical overflow":
-                    Text("Tall content").frame(height: 900).accessibilityIdentifier("tall")
+                    Color.clear.frame(height: 20).overlay(alignment: .topLeading) {
+                        Rectangle().fill(.blue.opacity(0.1)).frame(width: 100, height: 900)
+                            .accessibilityLabel("Tall content").accessibilityIdentifier("tall")
+                    }
                 case "scroll area":
                     ScrollView(.horizontal) {
-                        Text("Scrollable content").frame(width: 700, alignment: .leading).accessibilityIdentifier("scrollwide")
+                        Text("Scrollable content").frame(width: 700, alignment: .leading)
+                            .background(.blue.opacity(0.1)).accessibilityIdentifier("scrollwide")
                     }.frame(height: 30)
                 case "candidates only":
                     HStack(alignment: .top) {
