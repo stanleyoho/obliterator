@@ -57,7 +57,10 @@ swiftc -swift-version 6 -warnings-as-errors -module-cache-path "$scratch/cache" 
 "$scratch/probe" permissions
 if [[ $command == selftest ]]; then
     swiftc -swift-version 6 -warnings-as-errors -module-cache-path "$scratch/cache" "$here/Fixture.swift" -o "$scratch/UICheckFixture"
-    /usr/bin/python3 -I -B "$here/selftest.py" "$scratch"
+    /usr/bin/python3 -I -B "$here/selftest.py" "$scratch" &
+    child=$!
+    wait "$child"
+    child=
     exit 0
 fi
 start=$(date +%s)
@@ -83,10 +86,19 @@ export UI_CHECK_HEAD_SHA=${UI_CHECK_HEAD_SHA:-$(git -C "$project" rev-parse HEAD
 mkdir -p "$UI_CHECK_OUT/ui-check"
 results=()
 dimensions=(950x580 1160x760 1440x900)
-probe() { "$scratch/probe" "$1" "$pid" "${@:2}"; }
+probe() {
+    local status=0
+    "$scratch/probe" "$1" "$pid" "${@:2}" &
+    child=$!
+    wait "$child" || status=$?
+    child=
+    return "$status"
+}
 screen() {
     local route=$1 viewport=$2 result="$scratch/$1-$locale-$2.json"
+    if [[ $route == line ]]; then echo "line measurement begin"; fi
     probe measure "$route" "$locale" "$viewport" "$result" "$UI_CHECK_OUT"
+    if [[ $route == line ]]; then echo "line measurement end"; fi
     results+=("$result")
 }
 perform_scan() {

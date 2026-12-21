@@ -97,11 +97,23 @@ line = [r for r in rows if r["route"] == "line"]
 other = [r for r in rows if r["route"] != "line"]
 missing = sum(subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(out / r["screenshot"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0 for r in other)
 line_png = sum("line" in p.name.lower() for p in root.rglob("*.png"))
-ok = (len(rows) == 19 and len(line) == 3 and missing == line_png == data["new_violations"] == 0
+line_text = 0
+segments = 0
+for log in ("baseline.log", "check.log"):
+    active = False
+    for entry in (root / log).read_text().splitlines():
+        if entry == "line measurement begin":
+            active = True
+            segments += 1
+        elif entry == "line measurement end":
+            active = False
+        elif active:
+            line_text += 1
+ok = (len(rows) == 19 and len(line) == 3 and missing == line_png == line_text == data["new_violations"] == 0 and segments == 6
       and all(r["actual"] for r in rows) and all(r["screenshot"] is None and not r["violations"] and not r["candidates"] and len(r["counts"]) == 4 for r in line)
       and sum(r["route"] == "history" for r in rows) == 3 and base["head_sha"] == subprocess.check_output(["git","rev-parse","833b7ca"],text=True).strip()
       and data["viewports"] == ["950x580","1160x760","1440x900"] and "建立基準" in (root / "baseline.log").read_text())
-print(f"AC5 rc={int(not ok)} results={len(rows)} new_violations={data['new_violations']} missing_png={missing} line_png={line_png}")
+print(f"AC5 rc={int(not ok)} results={len(rows)} new_violations={data['new_violations']} missing_png={missing} line_png={line_png} line_text={line_text}")
 sys.exit(not ok)
 PY
     mkdir "$scratch/variant"

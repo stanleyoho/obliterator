@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import compare, HARD, SOFT
 
 scratch = Path(sys.argv[1])
+
+
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, interrupted)
+signal.signal(signal.SIGINT, interrupted)
 
 
 def gui():
