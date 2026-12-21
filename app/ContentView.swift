@@ -162,7 +162,7 @@ struct ContentView: View {
             } else {
                 HSplitView {
                     resultPane(rows)
-                        .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 230, maxWidth: .infinity, maxHeight: .infinity)
                     inspector
                         .frame(minWidth: 240, idealWidth: 270, maxWidth: 420, maxHeight: .infinity)
                 }
