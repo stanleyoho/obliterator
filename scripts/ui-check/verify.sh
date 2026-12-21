@@ -155,6 +155,47 @@ else record 6 1 'missing baseline'; fi
 rc=0
 scripts/ui-check/mutants.sh || rc=$?
 record 7 "$rc"
+if [[ -d .collab/ob-ui-check ]]; then
+    /usr/bin/python3 -I -B - "$tool" "$scratch" "$PWD/.collab/ob-ui-check/launch-scan.png" <<'PY2' || failed=1
+import os, shutil, subprocess, sys, time
+from pathlib import Path
+tool, scratch, screenshot = sys.argv[1:]
+root = Path(scratch)
+log = root / "launch.log"
+with log.open("w") as stream:
+    process = subprocess.Popen([tool, "launch", "en"], stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+    home = None
+    try:
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline and process.poll() is None:
+            for entry in log.read_text().splitlines():
+                if entry.endswith("/home") and Path(entry).is_dir():
+                    home = Path(entry)
+                    break
+            if home is not None:
+                break
+            time.sleep(.25)
+        assert home is not None, log.read_text()
+        child = subprocess.check_output(["pgrep", "-P", str(process.pid), "-x", "FileCleaner"], text=True).strip()
+        probe = str(home.parent / "probe")
+        def action(name, *args):
+            subprocess.run([probe, name, child, *args], check=True)
+        action("press", "start-scan")
+        action("press", "pick-sample-footage.mov")
+        action("press", "pick-sample-installer.dmg")
+        (root / "ui-check").mkdir(exist_ok=True)
+        action("measure", "scan", "en", "1160x760", str(root / "walk.json"), str(root))
+        shutil.copyfile(root / "ui-check/scan-en-1160x760.png", screenshot)
+        action("quit")
+        assert process.wait(timeout=15) == 0
+        assert not home.exists()
+        print(f"AC9 rc=0 Start Scan; sample-footage.mov; sample-installer.dmg; screenshot={screenshot}; home_exists={home.exists()}")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=15)
+PY2
+fi
 if [[ $failed == 0 ]]; then echo "verify: ok"; else echo "verify: fail"; fi
 cleanup
 trap - EXIT

@@ -34,15 +34,15 @@ def gui():
             def measure(identifier="ready", size="480x600"):
                 target = scratch / "fixture.json"
                 command = [str(scratch / "probe"), "measure", str(app.pid), "fixture", "en", size, str(target), str(scratch), identifier]
-                subprocess.run(command, check=True, env=dict(os.environ, UI_CHECK_TIMEOUT="2" if identifier != "ready" else "20"))
+                completed = subprocess.run(command, capture_output=True, text=True, env=dict(os.environ, UI_CHECK_TIMEOUT="2" if identifier != "ready" else "20"))
+                if identifier != "ready":
+                    assert completed.returncode != 0 and "畫面未就緒" in completed.stderr, completed.stderr
+                    print(completed.stderr.strip())
+                    return None
+                assert completed.returncode == 0, completed.stderr
                 return json.loads(target.read_text())
             if name == "not ready":
-                try:
-                    measure("absent")
-                except subprocess.CalledProcessError:
-                    pass
-                else:
-                    raise AssertionError("expected timeout")
+                measure("absent")
             else:
                 result = measure()
                 issues = result["violations"]
@@ -62,6 +62,15 @@ def gui():
                     assert selectors == [i["selector"] for i in measure()["violations"]]
                 if name == "candidates only":
                     assert set(i["rule"] for i in result["candidates"]) == set(SOFT), result
+                    root = scratch / "candidate-only"
+                    root.mkdir()
+                    prior = copy.deepcopy(result)
+                    prior["candidates"] = []
+                    baseline = root / "base.json"
+                    baseline.write_text(json.dumps({"head_sha": "base", "results": [prior]}))
+                    report = {"head_sha": "head", "results": [result]}
+                    assert compare(report, root / "out", baseline) == 0
+                    assert report["new_violations"] == 0
             print("PASS", name, flush=True)
             passed += 1
         except (AssertionError, subprocess.CalledProcessError) as error:

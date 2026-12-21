@@ -12,6 +12,7 @@ case "$command" in
     launch) [[ $# -le 2 && ${2:-en} =~ ^(en|zh-Hant)$ ]] || usage ;;
     *) usage ;;
 esac
+start=$(date +%s)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ui-check.XXXXXX")
 pid=
 child=
@@ -63,7 +64,6 @@ if [[ $command == selftest ]]; then
     child=
     exit 0
 fi
-start=$(date +%s)
 (cd "$project" && ./build-app.sh)
 home="$scratch/home"
 mkdir -p "$home/Downloads"
@@ -131,6 +131,7 @@ for route in history line; do
 done
 stop
 launch en
+probe resize 1160x760
 probe settings
 screen settings 1160x760
 stop

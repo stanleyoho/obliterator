@@ -214,6 +214,8 @@ case "settings":
     let _: AXUIElement = waitFor("Settings window") { (attr(root, kAXWindowsAttribute) as [AXUIElement]?)?.first { (box($0)?.width ?? 0) == 440 } }
 case "window":
     print(windowID(pid, window))
+case "quit":
+    guard running.terminate() else { fail("Cannot quit") }
 case "measure":
     let route = args[3], locale = args[4], viewport = args[5]
     let scope: AXUIElement = waitFor("route") {
