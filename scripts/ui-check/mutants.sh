@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-scratch=$(mktemp -d)
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ui-check.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 for mutant in m1 m2 m3 m4 m5 m6; do
     mkdir "$scratch/$mutant"

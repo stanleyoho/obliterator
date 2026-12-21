@@ -12,7 +12,7 @@ case "$command" in
     launch) [[ $# -le 2 && ${2:-en} =~ ^(en|zh-Hant)$ ]] || usage ;;
     *) usage ;;
 esac
-scratch=$(mktemp -d)
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ui-check.XXXXXX")
 pid=
 child=
 stop() {

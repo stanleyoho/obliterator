@@ -189,7 +189,7 @@ let running = waitFor("registration") { NSRunningApplication(processIdentifier: 
 let window: AXUIElement = waitFor("window") {
     attr(root, kAXFocusedWindowAttribute) ?? (attr(root, kAXWindowsAttribute) as [AXUIElement]?)?.first
 }
-func find(_ id: String) -> AXUIElement? { tree(window).first { identifier($0) == id } }
+@MainActor func find(_ id: String) -> AXUIElement? { tree(window).first { identifier($0) == id } }
 func press(_ element: AXUIElement) {
     guard AXUIElementPerformAction(element, kAXPressAction as CFString) == .success else { fail("畫面未就緒 \(args.dropFirst(3).joined(separator: " "))") }
 }
