@@ -188,3 +188,9 @@
 "Before quit" = "結束前";
 "After quit" = "結束後";
 "Quitting %@, waiting up to 10 seconds…" = "正在結束 %@，最多等 10 秒…";
+"A new version of Obliterator is available: %@" = "有新版本的 Obliterator 可以使用：%@";
+"Download" = "下載";
+"Skip This Version" = "略過此版本";
+"Check for updates automatically" = "自動檢查更新";
+"At most once a day, Obliterator asks GitHub for the latest release. No personal data is sent." = "Obliterator 每天最多向 GitHub 詢問一次最新版本，不會傳送任何個人資料。";
+"Version %@" = "版本 %@";

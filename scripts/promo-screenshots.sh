@@ -468,7 +468,7 @@ launch() {
     check_app_is_closed
     env CFFIXED_USER_HOME="$fixture" HOME="$fixture" \
         "$app/Contents/MacOS/FileCleaner" --scan-root "$downloads" \
-        -AppleLanguages "($preferences)" -AppleShowScrollBars Always >"$scratch/app.log" 2>&1 &
+        -AppleLanguages "($preferences)" -AppleShowScrollBars Always -checkForUpdates NO >"$scratch/app.log" 2>&1 &
     pid=$!
     "$helper" resize "$pid" "${target%%-*}"
 }

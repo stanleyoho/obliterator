@@ -4,14 +4,24 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var model: ContentModel
     @StateObject private var line = LineModel()
+    @ObservedObject var updates: UpdateModel
 
     init(engine: EngineClient = EngineClient(), initialRoots: [String] = [
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").path
-    ]) {
+    ], updates: UpdateModel) {
+        self.updates = updates
         _model = StateObject(wrappedValue: ContentModel(engine: engine, roots: initialRoots))
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            UpdateBanner(updates: updates)
+            splitView
+        }
+        .task { updates.start() }
+    }
+
+    private var splitView: some View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 235)

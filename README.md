@@ -85,7 +85,7 @@ You can remove permissions you granted in **System Settings → Privacy & Securi
 
 ## Data and privacy
 
-**No network.** The app and its scan engine do not connect to the internet by themselves. There is no account and no telemetry. The only web address in the app is a link to LINE's help page, which opens in your browser only if you click it.
+**Network.** The scan engine does not connect to the internet by itself. There is no account and no telemetry. The link to LINE's help page opens in your browser only if you click it. The app itself makes one kind of request: an update check, on by default, that runs at most once every 24 hours (two copies of the app running at the same time may each check once). It sends a `GET` to `api.github.com` to read the latest release. GitHub can see your IP address and the `User-Agent` header, which contains the Obliterator version. No files or personal data are sent. To turn it off, choose Obliterator → Settings… (⌘,) and clear "Check for updates automatically"; when it is off, the app sends no requests. The Download button in the update banner opens your browser only when you click it.
 
 **What a scan reads.** Scanning reads file metadata (names, sizes, dates, attributes). To find duplicates it also reads file contents to compute SHA-256 hashes. Results stay on your Mac.
 
@@ -123,7 +123,7 @@ Run the command-line tool from the repository root with Python 3.11 or later. Ad
 python3 cleaner.py scan
 python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices
 R="$(mktemp -d)/downloads-audit.json"
-(umask 077 && python3 cleaner.py scan --format json > "$R")
+(umask 077 && python3 cleaner.py scan ~/Downloads ~/Documents --protect ~/Documents/Invoices --format json > "$R")
 ```
 
 Without a folder, `scan` checks `~/Downloads`. `--protect` marks a folder that must never be offered for cleanup. The JSON report lists your file paths, so the example saves it in a new folder from `mktemp -d` and writes it under `umask 077` in a subshell: only you can read the folder and the report. Use the same `"$R"` in the same Terminal session for `trash` below.
