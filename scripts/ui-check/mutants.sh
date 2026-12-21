@@ -33,10 +33,22 @@ PY
         swiftc -swift-version 6 -warnings-as-errors -module-cache-path "$scratch/cache" "$dir/Probe.swift" -o "$dir/probe"
         swiftc -swift-version 6 -warnings-as-errors -module-cache-path "$scratch/cache" "$dir/Fixture.swift" -o "$dir/UICheckFixture"
     fi
-    if /usr/bin/python3 -I -B "$dir/selftest.py" "$dir" "$mode"; then
+    case "$mutant" in
+        m1) expected=11pt ;;
+        m2) expected=caption ;;
+        m3) expected="scroll area" ;;
+        m4) expected="marks only new violations" ;;
+        m5) expected="candidates not counted" ;;
+        m6) expected="line counts" ;;
+    esac
+    status=0
+    /usr/bin/python3 -I -B "$dir/selftest.py" "$dir" "$mode" > "$dir/selftest.log" 2>&1 || status=$?
+    cat "$dir/selftest.log"
+    if [[ $status != 0 ]] && grep -Eq "^FAIL $expected( |$)" "$dir/selftest.log" &&
+        grep -Eq '^(GUI [0-9]+/13|COMPARE [0-9]+/12) passed$' "$dir/selftest.log"; then
+        echo "$mutant caught=True"
+    else
         echo "$mutant caught=False"
         exit 1
-    else
-        echo "$mutant caught=True"
     fi
 done

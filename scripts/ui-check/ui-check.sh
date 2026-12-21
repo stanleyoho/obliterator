@@ -36,7 +36,7 @@ trap 'exit 1' INT TERM HUP
 export TMPDIR="$scratch"
 if [[ $command == baseline ]]; then
     [[ ! -e $UI_CHECK_BASELINE && ! -L $UI_CHECK_BASELINE ]] || { echo "基準已存在: $UI_CHECK_BASELINE" >&2; exit 1; }
-    sha=$(git -C "$project" rev-parse --verify "$2^{commit}")
+    sha=$(git -C "$project" rev-parse --verify "$2^{commit}") || { echo "找不到 commit: $2" >&2; exit 1; }
     mkdir "$scratch/archive"
     git -C "$project" archive "$sha" | tar -xf - -C "$scratch/archive"
     mkdir -p "$scratch/archive/scripts/ui-check"
@@ -47,17 +47,17 @@ if [[ $command == baseline ]]; then
     child=
     exit 0
 fi
-if [[ $command == check ]]; then
-    /usr/bin/python3 -I -B "$here/compare.py" paths
-    UI_CHECK_HEAD_SHA=${UI_CHECK_HEAD_SHA:-$(git -C "$project" rev-parse HEAD)}
-    export UI_CHECK_HEAD_SHA
-fi
 if pgrep -x FileCleaner >/dev/null || pgrep -x UICheckFixture >/dev/null; then
     echo "FileCleaner 已在執行" >&2
     exit 1
 fi
 swiftc -swift-version 6 -warnings-as-errors -module-cache-path "$scratch/cache" "$here/Probe.swift" -o "$scratch/probe"
 "$scratch/probe" permissions
+if [[ $command == check ]]; then
+    /usr/bin/python3 -I -B "$here/compare.py" paths
+    UI_CHECK_HEAD_SHA=${UI_CHECK_HEAD_SHA:-$(git -C "$project" rev-parse HEAD)}
+    export UI_CHECK_HEAD_SHA
+fi
 if [[ $command == selftest ]]; then
     swiftc -swift-version 6 -warnings-as-errors -module-cache-path "$scratch/cache" "$here/Fixture.swift" -o "$scratch/UICheckFixture"
     /usr/bin/python3 -I -B "$here/selftest.py" "$scratch" &
@@ -107,9 +107,9 @@ screen() {
     results+=("$result")
 }
 perform_scan() {
-    probe press start-scan scan "$locale" 950x580
-    probe press pick-sample-footage.mov scan "$locale" 950x580
-    probe press pick-sample-installer.dmg scan "$locale" 950x580
+    probe press start-scan scan "$locale" "$viewport"
+    probe press pick-sample-footage.mov scan "$locale" "$viewport"
+    probe press pick-sample-installer.dmg scan "$locale" "$viewport"
 }
 launch en
 for viewport in "${dimensions[@]}"; do
@@ -129,7 +129,7 @@ for viewport in "${dimensions[@]}"; do
     probe cancel confirm "$locale" "$viewport"
 done
 for route in history line; do
-    probe select "category-$route" "$route" "$locale" 950x580
+    probe select "category-$route" "$route" "$locale" "$viewport"
     for viewport in "${dimensions[@]}"; do
         probe resize "$viewport" "$route" "$locale"
         screen "$route" "$viewport"
@@ -137,7 +137,8 @@ for route in history line; do
 done
 stop
 launch en
-probe resize 1160x760 settings en
+viewport=1160x760
+probe resize "$viewport" settings en
 probe settings settings en 1160x760
 screen settings 1160x760
 stop

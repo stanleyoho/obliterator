@@ -45,7 +45,7 @@ ln -s "$scratch/missing" "$UI_CHECK_BASELINE"
 expect dangling 1 "$tool" baseline 833b7ca
 [[ -L $UI_CHECK_BASELINE && ! -e $UI_CHECK_BASELINE ]] || record 4 1 changed
 rm "$UI_CHECK_BASELINE"
-expect invalid-sha 128 "$tool" baseline 0000000000000000000000000000000000000000
+expect invalid-sha 1 "$tool" baseline 0000000000000000000000000000000000000000
 cp /bin/sleep "$scratch/FileCleaner"
 codesign --force --sign - "$scratch/FileCleaner"
 "$scratch/FileCleaner" 120 &
@@ -54,7 +54,9 @@ for _ in {1..30}; do
     if pgrep -x FileCleaner >/dev/null; then break; fi
     sleep 0.1
 done
-expect concurrent 1 "$tool" check
+concurrent_out="$scratch/concurrent-output"
+expect concurrent 1 env UI_CHECK_OUT="$concurrent_out" "$tool" check
+if [[ ! -e $concurrent_out && ! -L $concurrent_out ]]; then record 4 0 out_created=0; else record 4 1 out_created=1; fi
 if kill -0 "$pid" && grep -q 'FileCleaner 已在執行' "$scratch/parameters.log"; then record 4 0 concurrent-alive; else record 4 1 concurrent-alive; fi
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
@@ -127,7 +129,7 @@ for log in ("baseline.log", "check.log"):
             line_text += 1
 ok = (len(rows) == 19 and len(line) == 3 and missing == size_mismatch == line_png == line_text == data["new_violations"] == 0 and segments == 6
       and all(r["actual"] for r in rows) and all(r["screenshot"] is None and not r["violations"] and not r["candidates"] and len(r["counts"]) == 4 for r in line)
-      and sum(r["route"] == "history" for r in rows) == 3 and base["head_sha"] == subprocess.check_output(["git","rev-parse","833b7ca"],text=True).strip()
+      and sum(r["route"] == "history" for r in rows) == 3 and sum(r["route"] == "settings" and bool(r["actual"]) and bool(r["screenshot"]) for r in rows) == 1 and base["head_sha"] == subprocess.check_output(["git","rev-parse","833b7ca"],text=True).strip()
       and data["viewports"] == ["950x580","1160x760","1440x900"] and "建立基準" in (root / "baseline.log").read_text())
 print(f"AC5 rc={int(not ok)} results={len(rows)} new_violations={data['new_violations']} missing_png={missing} line_png={line_png} line_text={line_text} size_mismatch={size_mismatch}")
 sys.exit(not ok)
@@ -166,12 +168,13 @@ else record 6 1 'missing baseline'; fi
 rc=0
 scripts/ui-check/mutants.sh || rc=$?
 record 7 "$rc"
-if [[ -d .collab/ob-ui-check ]]; then
-    /usr/bin/python3 -I -B - "$tool" "$scratch" "$PWD/.collab/ob-ui-check/launch-scan.png" <<'PY2' || failed=1
+rc=0
+/usr/bin/python3 -I -B - "$tool" "$scratch" <<'PY2' || rc=$?
 import os, shutil, subprocess, sys, time
 from pathlib import Path
-tool, scratch, screenshot = sys.argv[1:]
+tool, scratch = sys.argv[1:]
 root = Path(scratch)
+screenshot = root / "launch-scan.png"
 log = root / "launch.log"
 with log.open("w") as stream:
     process = subprocess.Popen([tool, "launch", "en"], stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
@@ -200,13 +203,18 @@ with log.open("w") as stream:
         action("quit")
         assert process.wait(timeout=15) == 0
         assert not home.exists()
+        if os.environ.get("UI_CHECK_WALK_OUT"):
+            walk_out = Path(os.environ["UI_CHECK_WALK_OUT"])
+            walk_out.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(screenshot, walk_out / screenshot.name)
+            screenshot = walk_out / screenshot.name
         print(f"AC9 rc=0 Start Scan; sample-footage.mov; sample-installer.dmg; screenshot={screenshot}; home_exists={home.exists()}")
     finally:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=15)
 PY2
-fi
+if [[ $rc != 0 ]]; then record 9 "$rc" 'launch walkthrough failed'; fi
 if [[ $failed == 0 ]]; then echo "verify: ok"; else echo "verify: fail"; fi
 cleanup
 trap - EXIT

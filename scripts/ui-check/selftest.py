@@ -1,4 +1,6 @@
 import copy
+import contextlib
+import io
 import json
 import os
 import signal
@@ -39,7 +41,8 @@ def gui():
                     assert completed.returncode != 0 and "畫面未就緒" in completed.stderr, completed.stderr
                     print(completed.stderr.strip())
                     return None
-                assert completed.returncode == 0, completed.stderr
+                if completed.returncode != 0:
+                    raise RuntimeError(completed.stderr)
                 return json.loads(target.read_text())
             if name == "not ready":
                 measure("absent")
@@ -73,7 +76,7 @@ def gui():
                     assert report["new_violations"] == 0
             print("PASS", name, flush=True)
             passed += 1
-        except (AssertionError, subprocess.CalledProcessError) as error:
+        except AssertionError as error:
             print("FAIL", name, error, flush=True)
         finally:
             app.terminate()
@@ -113,7 +116,12 @@ def comparisons():
 
         try:
             if number == 0:
-                assert run() == 0 and base.exists() and current["new_violations"] == 0
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    status = run()
+                print(stdout.getvalue(), end="")
+                assert status == 0 and base.exists() and current["new_violations"] == 0
+                assert "建立基準" in stdout.getvalue() and current["new_candidates"] == 0
             elif number == 1:
                 invalid_type = report()
                 invalid_type["results"][0]["viewport"] = 1

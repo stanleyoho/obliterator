@@ -237,7 +237,7 @@ case "measure":
             let id = "category-" + route
             let row = tree(window).first { role($0) == kAXRowRole && tree($0).contains { identifier($0) == id } }
             return row.flatMap { (attr($0, kAXSelectedAttribute) as NSNumber?)?.boolValue == true ? window : nil }
-        case "settings": return box(window)?.width == 440 ? window : nil
+        case "settings": return (attr(root, kAXWindowsAttribute) as [AXUIElement]?)?.first { box($0)?.width == 440 }
         case "fixture": return find(args[8]) != nil ? window : nil
         default: return nil
         }
@@ -251,9 +251,10 @@ case "measure":
         actual = String(snapshot[0])
         captureID = Int(snapshot[1])
     } else {
-        let frame = box(window)!
+        let measuredWindow = route == "settings" ? scope : window
+        let frame = box(measuredWindow)!
         actual = "\(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))"
-        captureID = route == "line" || route == "fixture" ? nil : windowID(pid, window)
+        captureID = route == "line" || route == "fixture" ? nil : windowID(pid, measuredWindow)
     }
     let screenshot: String? = route == "line" || route == "fixture" ? nil : "ui-check/\(route)-\(locale)-\(viewport).png"
     if let screenshot {
