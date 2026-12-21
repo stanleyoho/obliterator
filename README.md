@@ -233,7 +233,7 @@ UI_CHECK_OUT=/tmp/ob-check UI_CHECK_BASELINE=/tmp/ob-baseline.json collab heavy 
 硬關卡也包含 `page-overflow`（非捲動區元素超出視窗）。
 候選為 covered 與 misaligned，需要人工走查。
 截斷（`truncated`）只靠走查。
-一次約 120 秒（實測建立基準 117 秒、檢查 114 秒）。
+一次約 130 秒（實測建立基準 127 秒、檢查 130 秒）。
 
 ### 截斷例外
 
