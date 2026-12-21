@@ -15,7 +15,7 @@ struct Fixture: View {
                     Text("Caption").font(.caption)
                     Text("Footnote").font(.footnote)
                 case "child run":
-                    Text("Bigger ").font(.system(size: 14)) + Text("small").font(.system(size: 11))
+                    Text("\(Text("Bigger ").font(.system(size: 14)))\(Text("small").font(.system(size: 11)))")
                 case "offscreen":
                     ScrollView {
                         Color.clear.frame(height: 900)
@@ -51,17 +51,13 @@ struct Fixture: View {
     }
 }
 
-@main struct ProbeFixture {
-    @MainActor static func main() {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 480, height: 560),
-                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        let hosting = NSHostingView(rootView: Fixture(name: CommandLine.arguments[1]))
-        hosting.sizingOptions = []
-        window.contentView = hosting
-        window.makeKeyAndOrderFront(nil)
-        app.activate(ignoringOtherApps: true)
-        app.run()
-    }
-}
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 480, height: 560),
+                      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+let hosting = NSHostingView(rootView: Fixture(name: CommandLine.arguments[1]))
+hosting.sizingOptions = []
+window.contentView = hosting
+window.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+app.run()
