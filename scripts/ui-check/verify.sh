@@ -67,9 +67,11 @@ from pathlib import Path
 tool, tmp = sys.argv[1:]
 with subprocess.Popen([tool, "check"], start_new_session=True) as process:
     deadline = time.monotonic() + 180
+    sent = False
     while time.monotonic() < deadline and process.poll() is None:
         if subprocess.run(["pgrep", "-x", "FileCleaner"], stdout=subprocess.DEVNULL).returncode == 0:
             process.send_signal(signal.SIGINT)
+            sent = True
             break
         time.sleep(.25)
     try:
@@ -79,8 +81,8 @@ with subprocess.Popen([tool, "check"], start_new_session=True) as process:
         rc = process.wait()
     alive = subprocess.run(["pgrep", "-x", "FileCleaner"], stdout=subprocess.DEVNULL).returncode == 0
     remaining = len(list(Path(tmp).iterdir()))
-    ok = rc != 0 and not alive and remaining == 0
-    print(f"AC4 rc={int(not ok)} interrupt status={rc} alive={alive} remaining={remaining}")
+    ok = sent and rc != 0 and not alive and remaining == 0
+    print(f"AC4 rc={int(not ok)} interrupt status={rc} alive={alive} remaining={remaining} sent={sent}")
     sys.exit(not ok)
 PY
 rc=0
@@ -190,7 +192,14 @@ with log.open("w") as stream:
                 break
             time.sleep(.25)
         assert home is not None, log.read_text()
-        child = subprocess.check_output(["pgrep", "-P", str(process.pid), "-x", "FileCleaner"], text=True).strip()
+        child = ""
+        while time.monotonic() < deadline:
+            found = subprocess.run(["pgrep", "-P", str(process.pid), "-x", "FileCleaner"], capture_output=True, text=True)
+            if found.returncode == 0 and found.stdout.strip():
+                child = found.stdout.strip()
+                break
+            time.sleep(.25)
+        assert child, "FileCleaner PID not ready"
         probe = str(home.parent / "probe")
         def action(name, *args):
             subprocess.run([probe, name, child, *args], check=True)

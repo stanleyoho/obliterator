@@ -125,7 +125,7 @@ def comparisons():
             elif number == 1:
                 invalid_type = report()
                 invalid_type["results"][0]["viewport"] = 1
-                for invalid in ("{", "{}", '{"head_sha":"x","results":{}}', json.dumps(invalid_type)):
+                for invalid in ("{", '{"head_sha":"x"}', '{"head_sha":"x","results":{}}', json.dumps(invalid_type)):
                     base.write_text(invalid)
                     error(str(base))
                     assert base.read_text() == invalid

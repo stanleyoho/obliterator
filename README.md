@@ -245,6 +245,7 @@ UI_CHECK_OUT=/tmp/ob-check UI_CHECK_BASELINE=/tmp/ob-baseline.json collab heavy 
 `font-size` 只量 AXStaticText，因此按鈕標題與輸入框字級不量，明確寫成 10pt 的文字會被當成 caption 放過。
 字級只讀每段前 500 個 UTF-16 單位。
 `page-overflow` 只看 AX 框，畫面實際裁切位置可能不同。
+完全落在視窗外的元素不計入 `page-overflow`，靠走查。
 LINE 頁數字隨本機狀態變動。
 
 ## License
