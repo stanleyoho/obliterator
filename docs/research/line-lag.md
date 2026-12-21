@@ -266,7 +266,7 @@ du: /Users/<user>/Library/Group Containers/VUTU7AKEUR.jp.naver.line.mac: Operati
 
 ### 4. Obliterator 若要做相關功能的前提
 
-檢視本專案現況（[build-app.sh](../../build-app.sh)、[cleaner.py](../../cleaner.py)、[app_engine.py](../../app_engine.py) 與 [Info.plist](../../dist/Obliterator.app/Contents/Info.plist)）：
+檢視本專案現況（[build-app.sh](../../build-app.sh)、[cleaner.py](../../cleaner.py)、[app_engine.py](../../app_engine.py) 與 [Info.plist](../../app/Info.plist)）：
 - `dist/Obliterator.app` 目前為 **非沙盒** 且採用 **ad-hoc 簽章**（`codesign --force --sign -`），`Info.plist` 僅宣告桌面／文件／下載／外接磁碟權限說明，沒有 `NSAppDataUsageDescription`；`cleaner.py` 的 `SYSTEM` 清單將 `~/Library` 列為系統保護路徑。
 - 於實作 worktree 根目錄執行本機檢查 `Obliterator.app` 簽章指定需求（designated requirement）如下：
 
