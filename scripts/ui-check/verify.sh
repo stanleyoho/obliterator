@@ -47,11 +47,16 @@ expect dangling 1 "$tool" baseline 833b7ca
 rm "$UI_CHECK_BASELINE"
 expect invalid-sha 128 "$tool" baseline 0000000000000000000000000000000000000000
 cp /bin/sleep "$scratch/FileCleaner"
-"$scratch/FileCleaner" 60 &
+codesign --force --sign - "$scratch/FileCleaner"
+"$scratch/FileCleaner" 120 &
 pid=$!
+for _ in {1..30}; do
+    if pgrep -x FileCleaner >/dev/null; then break; fi
+    sleep 0.1
+done
 expect concurrent 1 "$tool" check
 if kill -0 "$pid" && grep -q 'FileCleaner 已在執行' "$scratch/parameters.log"; then record 4 0 concurrent-alive; else record 4 1 concurrent-alive; fi
-kill "$pid"
+kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 pid=
 /usr/bin/python3 -I -B - "$tool" "$TMPDIR" <<'PY' || failed=1
