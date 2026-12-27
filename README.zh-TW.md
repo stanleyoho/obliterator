@@ -205,6 +205,8 @@ scripts/ci.sh
 
 個別指令列在 [CONTRIBUTING.md](CONTRIBUTING.md#build-and-test)（英文）。
 
+走查環境與自動畫面檢查見 [docs/ui-check.md](docs/ui-check.md)。
+
 ## 授權
 
 [MIT](LICENSE)。App 內含的 Python runtime 依其各自的授權發布；請看 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

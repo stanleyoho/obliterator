@@ -38,11 +38,11 @@ expect missing-out 2 env -u UI_CHECK_OUT "$tool" check
 expect missing-base 2 env -u UI_CHECK_BASELINE "$tool" check
 echo original > "$UI_CHECK_BASELINE"
 before=$(md5 -q "$UI_CHECK_BASELINE")
-expect existing 1 "$tool" baseline 833b7ca
+expect existing 1 "$tool" baseline e94feb7
 [[ $(md5 -q "$UI_CHECK_BASELINE") == "$before" ]] || record 4 1 changed
 rm "$UI_CHECK_BASELINE"
 ln -s "$scratch/missing" "$UI_CHECK_BASELINE"
-expect dangling 1 "$tool" baseline 833b7ca
+expect dangling 1 "$tool" baseline e94feb7
 [[ -L $UI_CHECK_BASELINE && ! -e $UI_CHECK_BASELINE ]] || record 4 1 changed
 rm "$UI_CHECK_BASELINE"
 expect invalid-sha 1 "$tool" baseline 0000000000000000000000000000000000000000
@@ -86,7 +86,7 @@ with subprocess.Popen([tool, "check"], start_new_session=True) as process:
     sys.exit(not ok)
 PY
 rc=0
-"$tool" baseline 833b7ca > "$scratch/baseline.log" 2>&1 || rc=$?
+"$tool" baseline e94feb7 > "$scratch/baseline.log" 2>&1 || rc=$?
 cat "$scratch/baseline.log"
 record 5 "$rc" baseline
 if [[ $rc == 0 ]]; then
@@ -131,7 +131,7 @@ for log in ("baseline.log", "check.log"):
             line_text += 1
 ok = (len(rows) == 19 and len(line) == 3 and missing == size_mismatch == line_png == line_text == data["new_violations"] == 0 and segments == 6
       and all(r["actual"] for r in rows) and all(r["screenshot"] is None and not r["violations"] and not r["candidates"] and len(r["counts"]) == 4 for r in line)
-      and sum(r["route"] == "history" for r in rows) == 3 and sum(r["route"] == "settings" and bool(r["actual"]) and bool(r["screenshot"]) for r in rows) == 1 and base["head_sha"] == subprocess.check_output(["git","rev-parse","833b7ca"],text=True).strip()
+      and sum(r["route"] == "history" for r in rows) == 3 and sum(r["route"] == "settings" and bool(r["actual"]) and bool(r["screenshot"]) for r in rows) == 1 and base["head_sha"] == subprocess.check_output(["git","rev-parse","e94feb7"],text=True).strip()
       and data["viewports"] == ["950x580","1160x760","1440x900"] and "建立基準" in (root / "baseline.log").read_text())
 print(f"AC5 rc={int(not ok)} results={len(rows)} new_violations={data['new_violations']} missing_png={missing} line_png={line_png} line_text={line_text} size_mismatch={size_mismatch}")
 sys.exit(not ok)
