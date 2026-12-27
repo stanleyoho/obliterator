@@ -159,6 +159,7 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("start-scan")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
                     resultPane(rows)
@@ -455,6 +456,7 @@ struct ContentView: View {
             if model.history.isEmpty {
                 ContentUnavailableView("No cleanup history", systemImage: "clock.arrow.circlepath",
                                        description: Text("Items moved to the Trash can be restored one by one here."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(model.history) { record in
                     HStack(alignment: .center, spacing: 12) {
