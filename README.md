@@ -28,7 +28,7 @@ Obliterator runs only on Macs with Apple silicon (arm64) and macOS 14 or later. 
 
 ## First launch
 
-Obliterator is ad-hoc signed and **not notarized** by Apple, so macOS may warn you the first time you open it. This is expected for an app that is not notarized; it is not a sign of a bad download. The steps below follow Apple's guide, [Open a Mac app from an unknown developer](https://support.apple.com/en-us/102445). They have not yet been fully tested on a clean Mac for this project, so the exact dialogs may differ.
+Obliterator is ad-hoc signed and **not notarized** by Apple, so macOS may warn you the first time you open it. This is expected for an app that is not notarized; it is not a sign of a bad download. The steps below follow Apple's guide, [Open a Mac app from an unknown developer](https://support.apple.com/en-us/102445). On macOS 27.0.1 with an existing user account, a tester downloaded v1.0.0-rc.2 using Chrome, opened the app after the warning, and saw scan results. First launch on a new Mac or a new user account and permission prompts have yet to be fully tested. The exact dialog wording has yet to be verified.
 
 **macOS 15 and later**
 

@@ -28,7 +28,7 @@ Obliterator 只能在搭載 Apple 晶片（arm64）且執行 macOS 14 以上的 
 
 ## 第一次開啟
 
-Obliterator 只有 ad-hoc 簽章、**沒有經過 Apple 公證**，所以第一次開啟時 macOS 可能會出現警告。沒有公證的 App 本來就會這樣，不代表下載的檔案有問題。以下步驟依照 Apple 的說明[〈打開來自未識別開發者的 Mac App〉](https://support.apple.com/en-us/102445)。本專案尚未在乾淨的 Mac 上完整實測，實際畫面可能不同。
+Obliterator 只有 ad-hoc 簽章、**沒有經過 Apple 公證**，所以第一次開啟時 macOS 可能會出現警告。沒有公證的 App 本來就會這樣，不代表下載的檔案有問題。以下步驟依照 Apple 的說明[〈打開來自未識別開發者的 Mac App〉](https://support.apple.com/en-us/102445)。實測時，測試者在 macOS 27.0.1 的既有帳號下用 Chrome 下載 v1.0.0-rc.2，看到警告後成功開啟 App，執行掃描並看到結果。全新 Mac 或新帳號的首次開啟流程，以及權限提示，都尚未完整驗證。對話框原文尚未核對。
 
 **macOS 15 以後**
 
