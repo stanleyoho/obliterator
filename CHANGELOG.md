@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-28
 
 ### Added
 
@@ -30,6 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Apple silicon (arm64) Macs with macOS 14 or later only.
 - Ad-hoc signed and not notarized by Apple, so macOS may block the first launch.
-- First launch and the permission prompts have not been fully tested on a clean Mac.
+- On macOS 27.0.1 with an existing user account, a tester downloaded v1.0.0-rc.2 using Chrome, opened the app after the warning, and saw scan results. First launch on a new Mac or a new user account and permission prompts have yet to be fully tested. The exact dialog wording has yet to be verified.
 
 [1.0.0]: https://github.com/stanleyoho/obliterator/releases/tag/v1.0.0
